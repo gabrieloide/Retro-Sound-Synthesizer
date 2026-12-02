@@ -9,25 +9,62 @@ namespace RetroSoundSynthesizer.Runtime
 
         /// <summary>
         /// Synthesizes a layered CompositeSound by combining a base SoundParameters and multiple sub-layers.
+        /// Always outputs mono at 44100 Hz.
         /// </summary>
         public static float[] Synthesize(CompositeSound cs)
         {
+            return SynthesizeInternal(cs, false, out _);
+        }
+
+        /// <summary>
+        /// Synthesizes a layered CompositeSound, outputting stereo interleaved samples when any layer uses stereo or panning.
+        /// </summary>
+        public static float[] Synthesize(CompositeSound cs, out int channels)
+        {
+            bool wantsStereo = cs != null && IsStereoNeeded(cs);
+            return SynthesizeInternal(cs, wantsStereo, out channels);
+        }
+
+        private static bool IsStereoNeeded(CompositeSound cs)
+        {
+            if (cs.baseSound != null && (cs.baseSound.stereoWidth > 0.01f || Mathf.Abs(cs.baseSound.pan) > 0.01f))
+                return true;
+            if (cs.layers != null)
+            {
+                for (int i = 0; i < cs.layers.Count; i++)
+                {
+                    var l = cs.layers[i];
+                    if (l != null && (l.stereoWidth > 0.01f || Mathf.Abs(l.pan) > 0.01f))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        private static float[] SynthesizeInternal(CompositeSound cs, bool stereo, out int channels)
+        {
+            channels = stereo ? 2 : 1;
             if (cs == null) return new float[0];
+
+            const float internalSampleRate = 44100.0f;
 
             if (cs.layers != null && cs.layers.Count > 0)
             {
-                float[] baseBuffer = Synthesize(cs.baseSound);
+                float[] baseBuffer = stereo
+                    ? SynthesizeBuffer(cs.baseSound, true)
+                    : Synthesize(cs.baseSound);
                 int maxSamples = baseBuffer.Length;
                 float[][] layerBuffers = new float[cs.layers.Count][];
 
                 for (int i = 0; i < cs.layers.Count; i++)
                 {
                     var layer = cs.layers[i];
-                    // Force the layer to synthesize at the same sample rate for consistency
-                    layer.sampleRate = cs.baseSound.sampleRate;
-                    layerBuffers[i] = Synthesize(layer);
+                    layerBuffers[i] = stereo
+                        ? SynthesizeBuffer(layer, true)
+                        : Synthesize(layer);
 
-                    int delaySamples = (int)(layer.delay * (float)cs.baseSound.sampleRate);
+                    int delayFrames = (int)(layer.delay * internalSampleRate);
+                    int delaySamples = delayFrames * channels;
                     int totalLength = layerBuffers[i].Length + delaySamples;
                     if (totalLength > maxSamples)
                     {
@@ -48,7 +85,7 @@ namespace RetroSoundSynthesizer.Runtime
                 {
                     var layer = cs.layers[i];
                     float[] lBuf = layerBuffers[i];
-                    int delaySamples = (int)(layer.delay * (float)cs.baseSound.sampleRate);
+                    int delaySamples = (int)(layer.delay * internalSampleRate) * channels;
 
                     for (int s = 0; s < lBuf.Length; s++)
                     {
@@ -81,7 +118,34 @@ namespace RetroSoundSynthesizer.Runtime
             }
 
             // Fallback to simple single-layer synthesis
-            return Synthesize(cs.baseSound);
+            return stereo ? SynthesizeBuffer(cs.baseSound, true) : Synthesize(cs.baseSound);
+        }
+
+        /// <summary>
+        /// Synthesizes a single SoundParameters into mono or interleaved stereo at 44100 Hz.
+        /// </summary>
+        public static float[] SynthesizeBuffer(SoundParameters p, bool stereo)
+        {
+            if (p == null) return new float[0];
+            if (p.synthMode == SynthMode.Modern)
+            {
+                return ModernSynthEngine.Synthesize(p, stereo);
+            }
+
+            float[] mono = Synthesize(p);
+            if (!stereo) return mono;
+
+            // Apply constant-power pan to retro mono buffer
+            float panNorm = (Mathf.Clamp(p.pan, -1f, 1f) + 1f) * 0.5f;
+            float leftGain = Mathf.Cos(panNorm * Mathf.PI * 0.5f);
+            float rightGain = Mathf.Sin(panNorm * Mathf.PI * 0.5f);
+            float[] stereoBuf = new float[mono.Length * 2];
+            for (int i = 0; i < mono.Length; i++)
+            {
+                stereoBuf[i * 2] = mono[i] * leftGain;
+                stereoBuf[i * 2 + 1] = mono[i] * rightGain;
+            }
+            return stereoBuf;
         }
 
         /// <summary>
@@ -90,6 +154,11 @@ namespace RetroSoundSynthesizer.Runtime
         /// </summary>
         public static float[] Synthesize(SoundParameters p)
         {
+            if (p != null && p.synthMode == SynthMode.Modern)
+            {
+                return ModernSynthEngine.Synthesize(p);
+            }
+
             // Seeded RNG for noise generation so synthesis remains deterministic if parameters don't change
             System.Random rand = new System.Random(1337);
 
@@ -850,6 +919,12 @@ namespace RetroSoundSynthesizer.Runtime
         /// </summary>
         public static void Mutate(SoundParameters p, float amount = 0.05f)
         {
+            if (p != null && p.synthMode == SynthMode.Modern)
+            {
+                ModernSynthEngine.MutateModern(p, amount);
+                return;
+            }
+
             System.Random rand = new System.Random();
             Func<bool> GetRandomBool = () => rand.Next(0, 2) == 1;
             Func<float> GetMutVal = () => (float)(rand.NextDouble() * amount * 2.0 - amount);

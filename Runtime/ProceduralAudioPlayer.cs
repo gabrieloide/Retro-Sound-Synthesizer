@@ -18,14 +18,17 @@ namespace RetroSoundSynthesizer.Runtime
         {
             if (parameters == null) return null;
 
-            float[] samples = SynthEngine.Synthesize(parameters);
+            bool stereo = parameters.stereoWidth > 0.01f || Mathf.Abs(parameters.pan) > 0.01f;
+            int channels = stereo ? 2 : 1;
+            float[] samples = SynthEngine.SynthesizeBuffer(parameters, stereo);
             if (samples == null || samples.Length == 0) return null;
 
-            int sampleRate = (int)parameters.sampleRate;
+            int targetRate = (int)parameters.sampleRate;
+            float[] finalSamples = ResampleBuffer(samples, 44100, targetRate, channels);
             string name = string.IsNullOrEmpty(clipName) ? parameters.soundName : clipName;
 
-            AudioClip clip = AudioClip.Create(name, samples.Length, 1, sampleRate, false);
-            clip.SetData(samples, 0);
+            AudioClip clip = AudioClip.Create(name, finalSamples.Length / channels, channels, targetRate, false);
+            clip.SetData(finalSamples, 0);
             return clip;
         }
 
@@ -36,15 +39,42 @@ namespace RetroSoundSynthesizer.Runtime
         {
             if (compositeSound == null) return null;
 
-            float[] samples = SynthEngine.Synthesize(compositeSound);
+            float[] samples = SynthEngine.Synthesize(compositeSound, out int channels);
             if (samples == null || samples.Length == 0) return null;
 
-            int sampleRate = (int)compositeSound.baseSound.sampleRate;
+            int targetRate = (int)compositeSound.baseSound.sampleRate;
+            float[] finalSamples = ResampleBuffer(samples, 44100, targetRate, channels);
             string name = string.IsNullOrEmpty(clipName) ? compositeSound.baseSound.soundName : clipName;
 
-            AudioClip clip = AudioClip.Create(name, samples.Length, 1, sampleRate, false);
-            clip.SetData(samples, 0);
+            AudioClip clip = AudioClip.Create(name, finalSamples.Length / channels, channels, targetRate, false);
+            clip.SetData(finalSamples, 0);
             return clip;
+        }
+
+        private static float[] ResampleBuffer(float[] source, int sourceRate, int targetRate, int channels)
+        {
+            if (targetRate == sourceRate || source == null || source.Length == 0) return source;
+
+            int sourceFrames = source.Length / channels;
+            float factor = (float)sourceRate / targetRate;
+            int targetFrames = Mathf.Max(1, Mathf.FloorToInt(sourceFrames / factor));
+            float[] result = new float[targetFrames * channels];
+
+            for (int i = 0; i < targetFrames; i++)
+            {
+                float srcPos = i * factor;
+                int idx1 = Mathf.FloorToInt(srcPos);
+                int idx2 = Mathf.Min(idx1 + 1, sourceFrames - 1);
+                float t = srcPos - idx1;
+
+                for (int c = 0; c < channels; c++)
+                {
+                    float s1 = source[idx1 * channels + c];
+                    float s2 = source[idx2 * channels + c];
+                    result[i * channels + c] = Mathf.Lerp(s1, s2, t);
+                }
+            }
+            return result;
         }
 
         /// <summary>
@@ -58,7 +88,7 @@ namespace RetroSoundSynthesizer.Runtime
             AudioClip clip = CreateAudioClip(soundToPlay);
             if (clip == null) return null;
 
-            return PlayClip(clip, position);
+            return PlayClip(clip, position, parameters.loopable);
         }
 
         /// <summary>
@@ -72,10 +102,11 @@ namespace RetroSoundSynthesizer.Runtime
             AudioClip clip = CreateAudioClip(soundToPlay);
             if (clip == null) return null;
 
-            return PlayClip(clip, position);
+            bool loop = soundToPlay.baseSound != null && soundToPlay.baseSound.loopable;
+            return PlayClip(clip, position, loop);
         }
 
-        private static AudioSource PlayClip(AudioClip clip, Vector3? position)
+        private static AudioSource PlayClip(AudioClip clip, Vector3? position, bool loop = false)
         {
             if (runtimeHost == null)
             {
@@ -93,10 +124,14 @@ namespace RetroSoundSynthesizer.Runtime
             AudioSource source = soundObj.AddComponent<AudioSource>();
             source.clip = clip;
             source.playOnAwake = false;
+            source.loop = loop;
             source.spatialBlend = position.HasValue ? 1.0f : 0.0f;
             source.Play();
 
-            UnityEngine.Object.Destroy(soundObj, clip.length + 0.1f);
+            if (!loop)
+            {
+                UnityEngine.Object.Destroy(soundObj, clip.length + 0.1f);
+            }
             return source;
         }
     }

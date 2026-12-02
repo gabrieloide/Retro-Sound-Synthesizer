@@ -44,6 +44,32 @@ namespace RetroSoundSynthesizer.Runtime
         Sawtooth = 3
     }
 
+    public enum SynthMode
+    {
+        Retro = 0,
+        Modern = 1
+    }
+
+    public enum ModernWaveType
+    {
+        SmoothSine = 0,
+        PolyBLEPSaw = 1,
+        PolyBLEPSquare = 2,
+        Triangle = 3,
+        FM_Bell = 4,
+        FormantVoice = 5,
+        WhiteNoise = 6,
+        PinkNoise = 7,
+        KarplusStrong = 8
+    }
+
+    public enum ModernFilterType
+    {
+        LowPass = 0,
+        BandPass = 1,
+        HighPass = 2
+    }
+
     [Serializable]
     public class SoundParameters
     {
@@ -108,6 +134,64 @@ namespace RetroSoundSynthesizer.Runtime
         public SampleSizeOption sampleSize = SampleSizeOption.Bit16;
         [Range(0f, 1f)] public float masterGain = 0.5f;
 
+        // =========================================================================
+        // MODERN SYNTHESIS ENGINE PARAMETERS
+        // =========================================================================
+        public SynthMode synthMode = SynthMode.Retro;
+        public ModernWaveType modernWaveType = ModernWaveType.FM_Bell;
+
+        // Pitch & Glide (musical Hz & semitones)
+        [Range(20f, 3000f)] public float modernPitchHz = 440f;
+        [Range(-36f, 36f)] public float modernPitchSlideSemitones = 0f;
+        [Range(0.05f, 3f)] public float modernPitchSlideTime = 0.15f;
+
+        // Exponential ADSR (seconds)
+        [Range(0.001f, 2f)] public float modernAttack = 0.005f;
+        [Range(0.01f, 3f)] public float modernDecay = 0.25f;
+        [Range(0f, 1f)] public float modernSustain = 0.0f;
+        [Range(0.01f, 3f)] public float modernRelease = 0.15f;
+
+        // FM Synthesis (Carrier + Modulator)
+        [Range(0.25f, 12f)] public float fmRatio = 2.0f;
+        [Range(0f, 10f)] public float fmDepth = 2.5f;
+        [Range(0.02f, 2f)] public float fmDecay = 0.2f;
+
+        // Formant / Vocal Chirp (Animal Crossing / Cozy UI)
+        [Range(0f, 1f)] public float formantVowel = 0.45f;
+        [Range(0.5f, 2f)] public float formantShift = 1.0f;
+
+        // Unison & Detune
+        [Range(1, 5)] public int unisonVoices = 1;
+        [Range(0f, 1f)] public float unisonDetune = 0.15f;
+
+        // Resonant State-Variable Filter
+        public ModernFilterType modernFilterType = ModernFilterType.LowPass;
+        [Range(40f, 18000f)] public float modernFilterCutoff = 6500f;
+        [Range(0.5f, 10f)] public float modernFilterResonance = 1.2f;
+        [Range(-1f, 1f)] public float modernFilterEnvAmount = 0.0f;
+
+        // Modern Effects (Warmth, Chorus, Reverb)
+        [Range(0f, 1f)] public float warmth = 0.15f;
+        [Range(0f, 1f)] public float chorusMix = 0.0f;
+        [Range(0f, 1f)] public float reverbMix = 0.2f;
+        [Range(0.1f, 1f)] public float reverbSize = 0.45f;
+
+        // Stereo & Spatialization
+        [Range(-1f, 1f)] public float pan = 0.0f;
+        [Range(0f, 1f)] public float stereoWidth = 0.35f;
+
+        // Karplus-Strong Physical String / Wood Damping
+        [Range(0f, 1f)] public float ksDamping = 0.45f;
+
+        // Mini-Sequencer (2 to 8 notes for jingles & Animalese-style bursts)
+        public bool useSequencer = false;
+        [Range(0.04f, 0.6f)] public float sequencerStepSec = 0.12f;
+        public List<float> sequencerNotes = new List<float> { 0f, 4f, 7f, 12f };
+
+        // Seamless Loopable Crossfade
+        public bool loopable = false;
+        [Range(0.05f, 1.0f)] public float loopCrossfadeSec = 0.25f;
+
         public SoundParameters Clone()
         {
             return new SoundParameters
@@ -144,7 +228,40 @@ namespace RetroSoundSynthesizer.Runtime
                 bitCrush = this.bitCrush,
                 sampleRate = this.sampleRate,
                 sampleSize = this.sampleSize,
-                masterGain = this.masterGain
+                masterGain = this.masterGain,
+
+                synthMode = this.synthMode,
+                modernWaveType = this.modernWaveType,
+                modernPitchHz = this.modernPitchHz,
+                modernPitchSlideSemitones = this.modernPitchSlideSemitones,
+                modernPitchSlideTime = this.modernPitchSlideTime,
+                modernAttack = this.modernAttack,
+                modernDecay = this.modernDecay,
+                modernSustain = this.modernSustain,
+                modernRelease = this.modernRelease,
+                fmRatio = this.fmRatio,
+                fmDepth = this.fmDepth,
+                fmDecay = this.fmDecay,
+                formantVowel = this.formantVowel,
+                formantShift = this.formantShift,
+                unisonVoices = this.unisonVoices,
+                unisonDetune = this.unisonDetune,
+                modernFilterType = this.modernFilterType,
+                modernFilterCutoff = this.modernFilterCutoff,
+                modernFilterResonance = this.modernFilterResonance,
+                modernFilterEnvAmount = this.modernFilterEnvAmount,
+                warmth = this.warmth,
+                chorusMix = this.chorusMix,
+                reverbMix = this.reverbMix,
+                reverbSize = this.reverbSize,
+                pan = this.pan,
+                stereoWidth = this.stereoWidth,
+                ksDamping = this.ksDamping,
+                useSequencer = this.useSequencer,
+                sequencerStepSec = this.sequencerStepSec,
+                sequencerNotes = this.sequencerNotes != null ? new List<float>(this.sequencerNotes) : new List<float>(),
+                loopable = this.loopable,
+                loopCrossfadeSec = this.loopCrossfadeSec
             };
         }
 
@@ -156,6 +273,15 @@ namespace RetroSoundSynthesizer.Runtime
             SoundParameters v = this.Clone();
             System.Random rand = new System.Random();
             Func<float> R = () => (float)(rand.NextDouble() * 2.0 - 1.0) * jitter;
+
+            if (v.synthMode == SynthMode.Modern)
+            {
+                v.modernPitchHz = Mathf.Clamp(v.modernPitchHz * (1.0f + R() * 0.1f), 20f, 3000f);
+                v.modernDecay = Mathf.Clamp(v.modernDecay * (1.0f + R() * 0.15f), 0.01f, 3f);
+                v.modernFilterCutoff = Mathf.Clamp(v.modernFilterCutoff * (1.0f + R() * 0.15f), 40f, 18000f);
+                v.formantVowel = Mathf.Clamp01(v.formantVowel + R() * 0.25f);
+                return v;
+            }
 
             v.startFrequency = Mathf.Clamp(v.startFrequency * (1.0f + R() * 0.12f), 0.01f, 1.0f);
             v.attackTime = Mathf.Clamp01(v.attackTime * (1.0f + R() * 0.15f));
@@ -169,6 +295,12 @@ namespace RetroSoundSynthesizer.Runtime
 
         public void Randomize()
         {
+            if (synthMode == SynthMode.Modern)
+            {
+                RandomizeModern();
+                return;
+            }
+
             System.Random rand = new System.Random();
             Func<float> GetRandom = () => (float)rand.NextDouble();
             Func<bool> GetRandomBool = () => rand.Next(0, 2) == 1;
@@ -238,6 +370,57 @@ namespace RetroSoundSynthesizer.Runtime
             if (lpCutoffFrequency < 0.1f && lpCutoffSweep < -0.05f)
             {
                 lpCutoffSweep = -lpCutoffSweep;
+            }
+        }
+
+        public void RandomizeModern()
+        {
+            System.Random rand = new System.Random();
+            Func<float> R = () => (float)rand.NextDouble();
+
+            modernWaveType = (ModernWaveType)rand.Next(0, 8);
+            modernPitchHz = Mathf.Lerp(65f, 1200f, R() * R());
+            modernPitchSlideSemitones = (R() < 0.5f) ? (R() * 24f - 12f) : 0f;
+            modernPitchSlideTime = 0.06f + R() * 0.4f;
+
+            modernAttack = 0.002f + Mathf.Pow(R(), 3f) * 0.6f;
+            modernDecay = 0.08f + R() * 1.1f;
+            modernSustain = (R() < 0.4f) ? R() * 0.6f : 0f;
+            modernRelease = 0.08f + R() * 0.9f;
+
+            fmRatio = (R() < 0.5f) ? (float)rand.Next(1, 5) : (0.5f + R() * 4.5f);
+            fmDepth = R() * 5.0f;
+            fmDecay = 0.05f + R() * 0.8f;
+
+            formantVowel = R();
+            formantShift = 0.75f + R() * 0.6f;
+
+            unisonVoices = rand.Next(1, 5);
+            unisonDetune = R() * 0.6f;
+
+            modernFilterType = (ModernFilterType)rand.Next(0, 3);
+            modernFilterCutoff = 250f + Mathf.Pow(R(), 2f) * 12000f;
+            modernFilterResonance = 0.7f + R() * 4.0f;
+            modernFilterEnvAmount = (R() * 2f - 1f) * 0.6f;
+
+            warmth = R() * 0.5f;
+            chorusMix = (R() < 0.5f) ? R() * 0.5f : 0f;
+            reverbMix = 0.1f + R() * 0.55f;
+            reverbSize = 0.25f + R() * 0.65f;
+
+            if (R() < 0.35f)
+            {
+                lfoTarget = (LfoTarget)rand.Next(1, 5);
+                if (lfoTarget == LfoTarget.DutyCycle) lfoTarget = LfoTarget.Cutoff;
+                lfoWaveform = (LfoWaveform)rand.Next(0, 2);
+                lfoSpeed = 0.1f + R() * 0.5f;
+                lfoDepth = 0.15f + R() * 0.5f;
+            }
+            else
+            {
+                lfoTarget = LfoTarget.None;
+                lfoSpeed = 0f;
+                lfoDepth = 0f;
             }
         }
     }

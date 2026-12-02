@@ -17,6 +17,19 @@ namespace RetroSoundSynthesizer.Editor
             window.Show();
         }
 
+        public static void OpenWithSound(CompositeSound sound)
+        {
+            ProceduralAudioEditor window = GetWindow<ProceduralAudioEditor>("Retro sound Synthesizer");
+            window.minSize = new Vector2(850, 600);
+            if (sound != null)
+            {
+                window.currentSound = sound.Clone();
+                window.activeLayerIndex = -1;
+                window.UpdateJsonTextArea();
+            }
+            window.Show();
+        }
+
         private CompositeSound currentSound = new CompositeSound();
         private SoundPack currentPack = new SoundPack();
         private bool isSoundPackLoaded = false;
@@ -36,6 +49,8 @@ namespace RetroSoundSynthesizer.Editor
         private Vector2 jsonTextScrollPos;
         private bool isResizingJson = false;
         private string exportFolder = "Assets";
+        private int batchVariationCount = 4;
+        private float batchVariationJitter = 0.1f;
 
         // Seeded corners for 2D mixer
         private SoundParameters cornerLaser;
@@ -165,7 +180,9 @@ namespace RetroSoundSynthesizer.Editor
             layerTabs[0] = "Base Sound";
             for (int i = 0; i < totalLayers; i++)
             {
-                layerTabs[i + 1] = $"Layer #{i + 1} ({currentSound.layers[i].waveType})";
+                var l = currentSound.layers[i];
+                string waveLabel = l.synthMode == SynthMode.Modern ? $"M:{l.modernWaveType}" : l.waveType.ToString();
+                layerTabs[i + 1] = $"Layer #{i + 1} ({waveLabel})";
             }
 
             int selectedTab = activeLayerIndex + 1;
@@ -259,33 +276,68 @@ namespace RetroSoundSynthesizer.Editor
             EditorGUILayout.EndVertical();
             GUILayout.Space(8);
 
-            // Tab-Switch control for Synthesis Controls
-            string[] modes = { "Manual Sliders", "XY Morph Pad" };
-            int newMode = GUILayout.Toolbar(controlMode, modes, GUILayout.Height(30));
-            if (newMode != controlMode)
+            // =========================================================================
+            // SYNTH ENGINE MODE (Retro 8/16-bit vs Modern Synth)
+            // =========================================================================
+            SoundParameters activeParams = GetActiveEditingParams();
+            if (activeParams != null)
             {
-                controlMode = newMode;
-                if (controlMode == 1)
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("Synthesis Engine", EditorStyles.boldLabel);
+                string[] engineModes = { "Retro (8/16-bit SNES)", "Modern Synth (Cozy / UI / Horror)" };
+                int currentEngineIdx = (int)activeParams.synthMode;
+                int newEngineIdx = GUILayout.Toolbar(currentEngineIdx, engineModes, GUILayout.Height(28));
+                if (newEngineIdx != currentEngineIdx)
                 {
-                    // Interpolate instantly based on current coordinates
-                    InterpolateParameters(padCoordinates.x, padCoordinates.y);
+                    activeParams.synthMode = (SynthMode)newEngineIdx;
+                    if (activeParams.synthMode == SynthMode.Modern)
+                    {
+                        activeParams.sampleRate = SampleRateOption.Rate44k;
+                        activeParams.sampleSize = SampleSizeOption.Bit16;
+                        activeParams.bitCrush = 0;
+                    }
+                    UpdateJsonTextArea();
                 }
+                EditorGUILayout.EndVertical();
+                GUILayout.Space(6);
             }
 
-            GUILayout.Space(8);
-
-            scrollPosLeft = EditorGUILayout.BeginScrollView(scrollPosLeft);
-
-            if (controlMode == 0)
+            if (activeParams != null && activeParams.synthMode == SynthMode.Modern)
             {
-                DrawManualSliders();
+                scrollPosLeft = EditorGUILayout.BeginScrollView(scrollPosLeft);
+                DrawModernSliders(activeParams);
+                EditorGUILayout.EndScrollView();
             }
             else
             {
-                Draw2DMixerPad();
-            }
+                // Tab-Switch control for Synthesis Controls (Retro Mode)
+                string[] modes = { "Manual Sliders", "XY Morph Pad" };
+                int newMode = GUILayout.Toolbar(controlMode, modes, GUILayout.Height(30));
+                if (newMode != controlMode)
+                {
+                    controlMode = newMode;
+                    if (controlMode == 1)
+                    {
+                        // Interpolate instantly based on current coordinates
+                        InterpolateParameters(padCoordinates.x, padCoordinates.y);
+                    }
+                }
 
-            EditorGUILayout.EndScrollView();
+                GUILayout.Space(8);
+
+                scrollPosLeft = EditorGUILayout.BeginScrollView(scrollPosLeft);
+
+                if (controlMode == 0)
+                {
+                    DrawManualSliders();
+                }
+                else
+                {
+                    Draw2DMixerPad();
+                }
+
+                EditorGUILayout.EndScrollView();
+            }
         }
 
         private void DrawManualSliders()
@@ -392,6 +444,202 @@ namespace RetroSoundSynthesizer.Editor
                 target.lfoDepth = EditorGUILayout.Slider("LFO Profundidad (Depth)", target.lfoDepth, 0f, 1f);
             }
             EditorGUILayout.EndVertical();
+        }
+
+        private void DrawModernSliders(SoundParameters target)
+        {
+            if (target == null) return;
+
+            // Section: Modern Presets
+            EditorGUILayout.BeginVertical(sectionStyle);
+            GUILayout.Label("Modern Presets", EditorStyles.boldLabel);
+
+            GUILayout.Label("Cozy / UI (Animal Crossing style):", EditorStyles.miniLabel);
+            GUILayout.BeginHorizontal();
+            CreateModernPresetButton(target, "Marimba", "cozy_marimba");
+            CreateModernPresetButton(target, "AC Chirp", "ac_chirp");
+            CreateModernPresetButton(target, "UI Pop", "ui_pop");
+            CreateModernPresetButton(target, "Glass Bell", "glass_bell");
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            CreateModernPresetButton(target, "Wood Pluck", "wood_pluck");
+            CreateModernPresetButton(target, "Acoustic Pluck", "acoustic_pluck");
+            CreateModernPresetButton(target, "Animalese Talk", "animalese_talk");
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(4);
+            GUILayout.Label("Horror / Dark / Cinematic:", EditorStyles.miniLabel);
+            GUILayout.BeginHorizontal();
+            CreateModernPresetButton(target, "Horror Drone", "horror_drone");
+            CreateModernPresetButton(target, "Music Box", "eerie_musicbox");
+            CreateModernPresetButton(target, "Whoosh", "creepy_whoosh");
+            CreateModernPresetButton(target, "Impact", "heavy_impact");
+            CreateModernPresetButton(target, "Riser", "tension_riser");
+            GUILayout.EndHorizontal();
+            EditorGUILayout.EndVertical();
+
+            // Section: Oscillator / Engine
+            EditorGUILayout.BeginVertical(sectionStyle);
+            GUILayout.Label("Modern Oscillator", EditorStyles.boldLabel);
+            GUILayout.Space(4);
+            string[] modernWaveNames = { "Sine", "Saw (BLEP)", "Square (BLEP)", "Triangle", "FM Bell", "Formant", "White Noise", "Pink Noise", "Karplus-Strong" };
+            target.modernWaveType = (ModernWaveType)GUILayout.SelectionGrid((int)target.modernWaveType, modernWaveNames, 3, selectionGridStyle);
+            if (target.modernWaveType == ModernWaveType.KarplusStrong)
+            {
+                GUILayout.Space(4);
+                target.ksDamping = EditorGUILayout.Slider("String / Wood Damping", target.ksDamping, 0f, 1f);
+            }
+            EditorGUILayout.EndVertical();
+
+            // Section: Pitch & Glide
+            bool isNoise = target.modernWaveType == ModernWaveType.WhiteNoise || target.modernWaveType == ModernWaveType.PinkNoise;
+            if (!isNoise)
+            {
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("Pitch & Semitone Glide", EditorStyles.boldLabel);
+                target.modernPitchHz = EditorGUILayout.Slider("Pitch (Hz)", target.modernPitchHz, 20f, 3000f);
+                target.modernPitchSlideSemitones = EditorGUILayout.Slider("Pitch Slide (Semitones)", target.modernPitchSlideSemitones, -36f, 36f);
+                target.modernPitchSlideTime = EditorGUILayout.Slider("Slide Time (Sec)", target.modernPitchSlideTime, 0.05f, 3f);
+                EditorGUILayout.EndVertical();
+            }
+
+            // Section: FM Synthesis
+            if (target.modernWaveType == ModernWaveType.FM_Bell)
+            {
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("FM Synthesis (Marimba / Bells / Metallic)", EditorStyles.boldLabel);
+                target.fmRatio = EditorGUILayout.Slider("FM Ratio (Harmonic / Inharmonic)", target.fmRatio, 0.25f, 12f);
+                target.fmDepth = EditorGUILayout.Slider("FM Depth (Brightness)", target.fmDepth, 0f, 10f);
+                target.fmDecay = EditorGUILayout.Slider("FM Decay (Sec)", target.fmDecay, 0.02f, 2f);
+                EditorGUILayout.EndVertical();
+            }
+
+            // Section: Formant Voice
+            if (target.modernWaveType == ModernWaveType.FormantVoice)
+            {
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("Formant Vocal / Chirp Filter", EditorStyles.boldLabel);
+                target.formantVowel = EditorGUILayout.Slider("Vowel (oo -> ah -> ee)", target.formantVowel, 0f, 1f);
+                target.formantShift = EditorGUILayout.Slider("Formant Size Shift", target.formantShift, 0.5f, 2f);
+                EditorGUILayout.EndVertical();
+            }
+
+            // Section: Unison & Detune
+            if (!isNoise)
+            {
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("Unison & Detune (Thickness)", EditorStyles.boldLabel);
+                target.unisonVoices = EditorGUILayout.IntSlider("Unison Voices", target.unisonVoices, 1, 5);
+                if (target.unisonVoices > 1)
+                {
+                    target.unisonDetune = EditorGUILayout.Slider("Detune Spread", target.unisonDetune, 0f, 1f);
+                }
+                EditorGUILayout.EndVertical();
+            }
+
+            // Section: Exponential ADSR
+            EditorGUILayout.BeginVertical(sectionStyle);
+            GUILayout.Label("Exponential Envelope (ADSR)", EditorStyles.boldLabel);
+            target.modernAttack = EditorGUILayout.Slider("Attack (Sec)", target.modernAttack, 0.001f, 2f);
+            target.modernDecay = EditorGUILayout.Slider("Decay (Sec)", target.modernDecay, 0.01f, 3f);
+            target.modernSustain = EditorGUILayout.Slider("Sustain Level", target.modernSustain, 0f, 1f);
+            target.modernRelease = EditorGUILayout.Slider("Release (Sec)", target.modernRelease, 0.01f, 3f);
+            EditorGUILayout.EndVertical();
+
+            // Section: Resonant Filter
+            EditorGUILayout.BeginVertical(sectionStyle);
+            GUILayout.Label("Resonant State-Variable Filter", EditorStyles.boldLabel);
+            target.modernFilterType = (ModernFilterType)EditorGUILayout.EnumPopup("Filter Mode", target.modernFilterType);
+            target.modernFilterCutoff = EditorGUILayout.Slider("Cutoff (Hz)", target.modernFilterCutoff, 40f, 18000f);
+            target.modernFilterResonance = EditorGUILayout.Slider("Resonance (Q)", target.modernFilterResonance, 0.5f, 10f);
+            target.modernFilterEnvAmount = EditorGUILayout.Slider("Filter Env Amount", target.modernFilterEnvAmount, -1f, 1f);
+            EditorGUILayout.EndVertical();
+
+            // Section: LFO Modulation
+            EditorGUILayout.BeginVertical(sectionStyle);
+            GUILayout.Label("LFO Modulation", EditorStyles.boldLabel);
+            target.lfoTarget = (LfoTarget)EditorGUILayout.EnumPopup("LFO Target", target.lfoTarget);
+            if (target.lfoTarget != LfoTarget.None)
+            {
+                target.lfoWaveform = (LfoWaveform)EditorGUILayout.EnumPopup("LFO Waveform", target.lfoWaveform);
+                target.lfoSpeed = EditorGUILayout.Slider("LFO Speed", target.lfoSpeed, 0f, 1f);
+                target.lfoDepth = EditorGUILayout.Slider("LFO Depth", target.lfoDepth, 0f, 1f);
+            }
+            EditorGUILayout.EndVertical();
+
+            // Section: Modern Effects
+            EditorGUILayout.BeginVertical(sectionStyle);
+            GUILayout.Label("Modern Space & Warmth", EditorStyles.boldLabel);
+            target.warmth = EditorGUILayout.Slider("Analog Warmth (Saturation)", target.warmth, 0f, 1f);
+            target.chorusMix = EditorGUILayout.Slider("Chorus Mix", target.chorusMix, 0f, 1f);
+            target.reverbMix = EditorGUILayout.Slider("Reverb Mix", target.reverbMix, 0f, 1f);
+            if (target.reverbMix > 0.01f)
+            {
+                target.reverbSize = EditorGUILayout.Slider("Reverb Room Size", target.reverbSize, 0.1f, 1f);
+            }
+            EditorGUILayout.EndVertical();
+
+            // Section: Stereo & Spatial
+            EditorGUILayout.BeginVertical(sectionStyle);
+            GUILayout.Label("Stereo & Panning", EditorStyles.boldLabel);
+            target.pan = EditorGUILayout.Slider("Pan (Left / Right)", target.pan, -1f, 1f);
+            target.stereoWidth = EditorGUILayout.Slider("Stereo Width", target.stereoWidth, 0f, 1f);
+            EditorGUILayout.EndVertical();
+
+            // Section: Mini-Sequencer (2 to 8 notes)
+            EditorGUILayout.BeginVertical(sectionStyle);
+            GUILayout.Label("Mini-Sequencer (Jingles & Dialog)", EditorStyles.boldLabel);
+            target.useSequencer = EditorGUILayout.Toggle("Enable Mini-Sequencer", target.useSequencer);
+            if (target.useSequencer)
+            {
+                if (target.sequencerNotes == null) target.sequencerNotes = new List<float> { 0f, 4f, 7f, 12f };
+                target.sequencerStepSec = EditorGUILayout.Slider("Step Interval (Sec)", target.sequencerStepSec, 0.04f, 0.6f);
+
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Add Note", EditorStyles.miniButton) && target.sequencerNotes.Count < 8)
+                {
+                    target.sequencerNotes.Add(0f);
+                }
+                if (GUILayout.Button("Remove Note", EditorStyles.miniButton) && target.sequencerNotes.Count > 2)
+                {
+                    target.sequencerNotes.RemoveAt(target.sequencerNotes.Count - 1);
+                }
+                if (GUILayout.Button("Jingle", EditorStyles.miniButton))
+                {
+                    target.sequencerNotes = new List<float> { 0f, 4f, 7f, 12f };
+                }
+                if (GUILayout.Button("Animalese", EditorStyles.miniButton))
+                {
+                    target.sequencerNotes = new List<float> { 0f, 3f, 7f, 5f, 2f };
+                }
+                GUILayout.EndHorizontal();
+
+                for (int n = 0; n < target.sequencerNotes.Count; n++)
+                {
+                    target.sequencerNotes[n] = EditorGUILayout.Slider($"Note #{n + 1} (Semitones)", target.sequencerNotes[n], -24f, 24f);
+                }
+            }
+            EditorGUILayout.EndVertical();
+
+            // Section: Seamless Loopable Crossfade
+            EditorGUILayout.BeginVertical(sectionStyle);
+            GUILayout.Label("Seamless Loop (Ambience / Drones)", EditorStyles.boldLabel);
+            target.loopable = EditorGUILayout.Toggle("Loopable Crossfade", target.loopable);
+            if (target.loopable)
+            {
+                target.loopCrossfadeSec = EditorGUILayout.Slider("Crossfade (Sec)", target.loopCrossfadeSec, 0.05f, 1.0f);
+            }
+            EditorGUILayout.EndVertical();
+        }
+
+        private void CreateModernPresetButton(SoundParameters target, string label, string presetId)
+        {
+            if (GUILayout.Button(label, GUILayout.Height(24)))
+            {
+                ModernSynthEngine.GenerateModernPreset(target, presetId);
+                UpdateJsonTextArea();
+                PlayCurrentAudio();
+            }
         }
 
         private void Draw2DMixerPad()
@@ -603,7 +851,10 @@ namespace RetroSoundSynthesizer.Editor
                 for (int h = auditionHistory.Count - 1; h >= 0; h--)
                 {
                     var histItem = auditionHistory[h];
-                    string label = $"{auditionHistory.Count - h}. {histItem.baseSound.soundName} ({histItem.baseSound.waveType})";
+                    string waveInfo = histItem.baseSound.synthMode == SynthMode.Modern
+                        ? $"Modern: {histItem.baseSound.modernWaveType}"
+                        : histItem.baseSound.waveType.ToString();
+                    string label = $"{auditionHistory.Count - h}. {histItem.baseSound.soundName} ({waveInfo})";
                     if (histItem.layers != null && histItem.layers.Count > 0)
                     {
                         label += $" [{histItem.layers.Count + 1} capas]";
@@ -621,8 +872,8 @@ namespace RetroSoundSynthesizer.Editor
                         UpdateJsonTextArea();
 
                         // Play immediately
-                        float[] buffer = SynthEngine.Synthesize(currentSound);
-                        PlayPreview(buffer, currentSound.baseSound.sampleRate);
+                        float[] buffer = SynthEngine.Synthesize(currentSound, out int channels);
+                        PlayPreview(buffer, currentSound.baseSound.sampleRate, channels);
                     }
                     if (GUILayout.Button("X", GUILayout.Width(25), GUILayout.Height(20)))
                     {
@@ -678,12 +929,30 @@ namespace RetroSoundSynthesizer.Editor
 
             if (GUILayout.Button("EXPORT .WAV FILE", GUILayout.Height(35)))
             {
-                float[] buffer = SynthEngine.Synthesize(currentSound);
-                string savedPath = WavExporter.ExportToWav(buffer, currentSound.baseSound.sampleRate, currentSound.baseSound.sampleSize, currentSound.baseSound.soundName, exportFolder);
+                float[] buffer = SynthEngine.Synthesize(currentSound, out int channels);
+                string savedPath = WavExporter.ExportToWav(buffer, currentSound.baseSound.sampleRate, currentSound.baseSound.sampleSize, currentSound.baseSound.soundName, exportFolder, channels);
                 if (!string.IsNullOrEmpty(savedPath))
                 {
                     EditorUtility.DisplayDialog("Procedural Synth", $"Saved procedural .wav sound successfully at:\n{savedPath}", "OK");
                 }
+            }
+
+            GUILayout.Space(4);
+            GUI.backgroundColor = new Color(0.3f, 0.7f, 1.0f);
+            if (GUILayout.Button("SAVE AS SOUNDEFFECT ASSET (.asset)", GUILayout.Height(28)))
+            {
+                SaveAsSoundEffectAsset();
+            }
+            GUI.backgroundColor = Color.white;
+
+            GUILayout.Space(8);
+            GUILayout.Label("Batch Export (Variations)", EditorStyles.miniBoldLabel);
+            batchVariationCount = EditorGUILayout.IntSlider("Variations Count", batchVariationCount, 2, 10);
+            batchVariationJitter = EditorGUILayout.Slider("Variation Jitter", batchVariationJitter, 0.02f, 0.35f);
+            if (GUILayout.Button($"EXPORT {batchVariationCount} VARIATIONS (.WAV)", GUILayout.Height(26)))
+            {
+                int count = WavExporter.ExportBatchVariations(currentSound, batchVariationCount, batchVariationJitter, currentSound.baseSound.soundName, exportFolder);
+                EditorUtility.DisplayDialog("Batch Export", $"Exported {count} WAV variations to:\n{exportFolder}", "OK");
             }
             EditorGUILayout.EndVertical();
 
@@ -782,27 +1051,50 @@ namespace RetroSoundSynthesizer.Editor
             EditorGUILayout.EndVertical();
         }
 
+        private void SaveAsSoundEffectAsset()
+        {
+            string folder = string.IsNullOrEmpty(exportFolder) ? "Assets" : exportFolder;
+            if (!Directory.Exists(folder))
+            {
+                Directory.CreateDirectory(folder);
+            }
+
+            string rawName = string.IsNullOrEmpty(currentSound.baseSound.soundName) ? "NewSoundEffect" : currentSound.baseSound.soundName;
+            foreach (char c in Path.GetInvalidFileNameChars()) rawName = rawName.Replace(c, '_');
+
+            string assetPath = AssetDatabase.GenerateUniqueAssetPath(Path.Combine(folder, $"{rawName}.asset").Replace('\\', '/'));
+            SoundEffectAsset asset = ScriptableObject.CreateInstance<SoundEffectAsset>();
+            asset.soundData = currentSound.Clone();
+
+            AssetDatabase.CreateAsset(asset, assetPath);
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            EditorGUIUtility.PingObject(asset);
+            Debug.Log($"[ProceduralAudioEditor] Created SoundEffectAsset at: {assetPath}");
+        }
+
         private void PlayCurrentAudio()
         {
             AddToAuditionHistory(currentSound);
-            float[] buffer = SynthEngine.Synthesize(currentSound);
-            PlayPreview(buffer, currentSound.baseSound.sampleRate);
+            float[] buffer = SynthEngine.Synthesize(currentSound, out int channels);
+            PlayPreview(buffer, currentSound.baseSound.sampleRate, channels);
         }
 
         private void PlayActiveLayerOnly()
         {
             SoundParameters target = GetActiveEditingParams();
             if (target == null) return;
-            float[] buffer = SynthEngine.Synthesize(target);
-            PlayPreview(buffer, currentSound.baseSound.sampleRate);
+            bool stereo = target.stereoWidth > 0.01f || Mathf.Abs(target.pan) > 0.01f;
+            float[] buffer = SynthEngine.SynthesizeBuffer(target, stereo);
+            PlayPreview(buffer, currentSound.baseSound.sampleRate, stereo ? 2 : 1);
         }
 
-        private void PlayPreview(float[] samples, SampleRateOption rateOption)
+        private void PlayPreview(float[] samples, SampleRateOption rateOption, int channels = 1)
         {
             StopPreview();
 
             // 1. Export the procedural samples to a temporary WAV asset
-            string tempWavPath = WavExporter.ExportToWav(samples, rateOption, SampleSizeOption.Bit16, "~temp_preview");
+            string tempWavPath = WavExporter.ExportToWav(samples, rateOption, SampleSizeOption.Bit16, "~temp_preview", "Assets", channels);
             if (string.IsNullOrEmpty(tempWavPath)) return;
 
             // 2. Load the imported AudioClip asset (forcing an import refresh if needed)

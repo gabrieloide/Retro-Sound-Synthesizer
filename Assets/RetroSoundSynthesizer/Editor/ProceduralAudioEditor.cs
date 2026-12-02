@@ -52,6 +52,30 @@ namespace RetroSoundSynthesizer.Editor
         private int batchVariationCount = 4;
         private float batchVariationJitter = 0.1f;
 
+        // Modern Synth UI state
+        private int modernSubTab = 0; // 0 = Oscillator & Env, 1 = Filter & LFO, 2 = Space, Seq & Loop
+        private int selectedModernPresetIdx = 0;
+        private static readonly string[] modernPresetLabels =
+        {
+            "UI Pop", "Chime / Glass Bell", "Marimba / Wood", "Acoustic Pluck",
+            "Wood Pluck", "Voice / Chirp", "Voice Sequence", "Impact / Thud",
+            "Whoosh / Sweep", "Riser", "Pad / Drone", "Music Box"
+        };
+        private static readonly string[] modernPresetIds =
+        {
+            "ui_pop", "glass_bell", "cozy_marimba", "acoustic_pluck",
+            "wood_pluck", "ac_chirp", "animalese_talk", "heavy_impact",
+            "creepy_whoosh", "tension_riser", "horror_drone", "eerie_musicbox"
+        };
+
+        // Right column foldouts & waveform preview
+        private bool showHistoryFoldout = false;
+        private bool showBatchExportFoldout = false;
+        private bool showJsonFoldout = false;
+        private Vector2 historyScrollPos;
+        private float[] previewWaveformPeaks;
+        private float previewDurationSec = 0f;
+
         // Seeded corners for 2D mixer
         private SoundParameters cornerLaser;
         private SoundParameters cornerCoin;
@@ -283,10 +307,11 @@ namespace RetroSoundSynthesizer.Editor
             if (activeParams != null)
             {
                 EditorGUILayout.BeginVertical(sectionStyle);
-                GUILayout.Label("Synthesis Engine", EditorStyles.boldLabel);
-                string[] engineModes = { "Retro (8/16-bit SNES)", "Modern Synth (Cozy / UI / Horror)" };
+                EditorGUILayout.BeginHorizontal();
+                GUILayout.Label("Engine", EditorStyles.boldLabel, GUILayout.Width(55));
+                string[] engineModes = { "Retro (8/16-bit)", "Modern Synth" };
                 int currentEngineIdx = (int)activeParams.synthMode;
-                int newEngineIdx = GUILayout.Toolbar(currentEngineIdx, engineModes, GUILayout.Height(28));
+                int newEngineIdx = GUILayout.Toolbar(currentEngineIdx, engineModes, GUILayout.Height(24));
                 if (newEngineIdx != currentEngineIdx)
                 {
                     activeParams.synthMode = (SynthMode)newEngineIdx;
@@ -298,12 +323,32 @@ namespace RetroSoundSynthesizer.Editor
                     }
                     UpdateJsonTextArea();
                 }
+                EditorGUILayout.EndHorizontal();
+
+                if (activeParams.synthMode == SynthMode.Modern)
+                {
+                    GUILayout.Space(4);
+                    EditorGUILayout.BeginHorizontal();
+                    GUILayout.Label("Preset", EditorStyles.boldLabel, GUILayout.Width(55));
+                    selectedModernPresetIdx = EditorGUILayout.Popup(selectedModernPresetIdx, modernPresetLabels);
+                    if (GUILayout.Button("Load", GUILayout.Width(65), GUILayout.Height(19)))
+                    {
+                        ModernSynthEngine.GenerateModernPreset(activeParams, modernPresetIds[selectedModernPresetIdx]);
+                        UpdateJsonTextArea();
+                        PlayCurrentAudio();
+                    }
+                    EditorGUILayout.EndHorizontal();
+                }
                 EditorGUILayout.EndVertical();
-                GUILayout.Space(6);
+                GUILayout.Space(4);
             }
 
             if (activeParams != null && activeParams.synthMode == SynthMode.Modern)
             {
+                string[] modernTabs = { "Oscillator & Envelope", "Filter & LFO", "Space, Sequencer & Loop" };
+                modernSubTab = GUILayout.Toolbar(modernSubTab, modernTabs, GUILayout.Height(26));
+                GUILayout.Space(6);
+
                 scrollPosLeft = EditorGUILayout.BeginScrollView(scrollPosLeft);
                 DrawModernSliders(activeParams);
                 EditorGUILayout.EndScrollView();
@@ -450,195 +495,140 @@ namespace RetroSoundSynthesizer.Editor
         {
             if (target == null) return;
 
-            // Section: Modern Presets
-            EditorGUILayout.BeginVertical(sectionStyle);
-            GUILayout.Label("Modern Presets", EditorStyles.boldLabel);
-
-            GUILayout.Label("Cozy / UI (Animal Crossing style):", EditorStyles.miniLabel);
-            GUILayout.BeginHorizontal();
-            CreateModernPresetButton(target, "Marimba", "cozy_marimba");
-            CreateModernPresetButton(target, "AC Chirp", "ac_chirp");
-            CreateModernPresetButton(target, "UI Pop", "ui_pop");
-            CreateModernPresetButton(target, "Glass Bell", "glass_bell");
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            CreateModernPresetButton(target, "Wood Pluck", "wood_pluck");
-            CreateModernPresetButton(target, "Acoustic Pluck", "acoustic_pluck");
-            CreateModernPresetButton(target, "Animalese Talk", "animalese_talk");
-            GUILayout.EndHorizontal();
-
-            GUILayout.Space(4);
-            GUILayout.Label("Horror / Dark / Cinematic:", EditorStyles.miniLabel);
-            GUILayout.BeginHorizontal();
-            CreateModernPresetButton(target, "Horror Drone", "horror_drone");
-            CreateModernPresetButton(target, "Music Box", "eerie_musicbox");
-            CreateModernPresetButton(target, "Whoosh", "creepy_whoosh");
-            CreateModernPresetButton(target, "Impact", "heavy_impact");
-            CreateModernPresetButton(target, "Riser", "tension_riser");
-            GUILayout.EndHorizontal();
-            EditorGUILayout.EndVertical();
-
-            // Section: Oscillator / Engine
-            EditorGUILayout.BeginVertical(sectionStyle);
-            GUILayout.Label("Modern Oscillator", EditorStyles.boldLabel);
-            GUILayout.Space(4);
-            string[] modernWaveNames = { "Sine", "Saw (BLEP)", "Square (BLEP)", "Triangle", "FM Bell", "Formant", "White Noise", "Pink Noise", "Karplus-Strong" };
-            target.modernWaveType = (ModernWaveType)GUILayout.SelectionGrid((int)target.modernWaveType, modernWaveNames, 3, selectionGridStyle);
-            if (target.modernWaveType == ModernWaveType.KarplusStrong)
-            {
-                GUILayout.Space(4);
-                target.ksDamping = EditorGUILayout.Slider("String / Wood Damping", target.ksDamping, 0f, 1f);
-            }
-            EditorGUILayout.EndVertical();
-
-            // Section: Pitch & Glide
             bool isNoise = target.modernWaveType == ModernWaveType.WhiteNoise || target.modernWaveType == ModernWaveType.PinkNoise;
-            if (!isNoise)
-            {
-                EditorGUILayout.BeginVertical(sectionStyle);
-                GUILayout.Label("Pitch & Semitone Glide", EditorStyles.boldLabel);
-                target.modernPitchHz = EditorGUILayout.Slider("Pitch (Hz)", target.modernPitchHz, 20f, 3000f);
-                target.modernPitchSlideSemitones = EditorGUILayout.Slider("Pitch Slide (Semitones)", target.modernPitchSlideSemitones, -36f, 36f);
-                target.modernPitchSlideTime = EditorGUILayout.Slider("Slide Time (Sec)", target.modernPitchSlideTime, 0.05f, 3f);
-                EditorGUILayout.EndVertical();
-            }
 
-            // Section: FM Synthesis
-            if (target.modernWaveType == ModernWaveType.FM_Bell)
+            if (modernSubTab == 0)
             {
+                // TAB 0: OSCILLATOR & ENVELOPE
                 EditorGUILayout.BeginVertical(sectionStyle);
-                GUILayout.Label("FM Synthesis (Marimba / Bells / Metallic)", EditorStyles.boldLabel);
-                target.fmRatio = EditorGUILayout.Slider("FM Ratio (Harmonic / Inharmonic)", target.fmRatio, 0.25f, 12f);
-                target.fmDepth = EditorGUILayout.Slider("FM Depth (Brightness)", target.fmDepth, 0f, 10f);
-                target.fmDecay = EditorGUILayout.Slider("FM Decay (Sec)", target.fmDecay, 0.02f, 2f);
-                EditorGUILayout.EndVertical();
-            }
+                GUILayout.Label("Oscillator", EditorStyles.boldLabel);
+                target.modernWaveType = (ModernWaveType)EditorGUILayout.EnumPopup("Waveform", target.modernWaveType);
 
-            // Section: Formant Voice
-            if (target.modernWaveType == ModernWaveType.FormantVoice)
-            {
-                EditorGUILayout.BeginVertical(sectionStyle);
-                GUILayout.Label("Formant Vocal / Chirp Filter", EditorStyles.boldLabel);
-                target.formantVowel = EditorGUILayout.Slider("Vowel (oo -> ah -> ee)", target.formantVowel, 0f, 1f);
-                target.formantShift = EditorGUILayout.Slider("Formant Size Shift", target.formantShift, 0.5f, 2f);
-                EditorGUILayout.EndVertical();
-            }
-
-            // Section: Unison & Detune
-            if (!isNoise)
-            {
-                EditorGUILayout.BeginVertical(sectionStyle);
-                GUILayout.Label("Unison & Detune (Thickness)", EditorStyles.boldLabel);
-                target.unisonVoices = EditorGUILayout.IntSlider("Unison Voices", target.unisonVoices, 1, 5);
-                if (target.unisonVoices > 1)
+                if (target.modernWaveType == ModernWaveType.KarplusStrong)
                 {
-                    target.unisonDetune = EditorGUILayout.Slider("Detune Spread", target.unisonDetune, 0f, 1f);
+                    target.ksDamping = EditorGUILayout.Slider("String / Wood Damping", target.ksDamping, 0f, 1f);
+                }
+                else if (target.modernWaveType == ModernWaveType.FM_Bell)
+                {
+                    GUILayout.Space(4);
+                    target.fmRatio = EditorGUILayout.Slider("FM Ratio", target.fmRatio, 0.25f, 12f);
+                    target.fmDepth = EditorGUILayout.Slider("FM Depth", target.fmDepth, 0f, 10f);
+                    target.fmDecay = EditorGUILayout.Slider("FM Decay (s)", target.fmDecay, 0.02f, 2f);
+                }
+                else if (target.modernWaveType == ModernWaveType.FormantVoice)
+                {
+                    GUILayout.Space(4);
+                    target.formantVowel = EditorGUILayout.Slider("Vowel (oo - ah - ee)", target.formantVowel, 0f, 1f);
+                    target.formantShift = EditorGUILayout.Slider("Formant Shift", target.formantShift, 0.5f, 2f);
                 }
                 EditorGUILayout.EndVertical();
-            }
 
-            // Section: Exponential ADSR
-            EditorGUILayout.BeginVertical(sectionStyle);
-            GUILayout.Label("Exponential Envelope (ADSR)", EditorStyles.boldLabel);
-            target.modernAttack = EditorGUILayout.Slider("Attack (Sec)", target.modernAttack, 0.001f, 2f);
-            target.modernDecay = EditorGUILayout.Slider("Decay (Sec)", target.modernDecay, 0.01f, 3f);
-            target.modernSustain = EditorGUILayout.Slider("Sustain Level", target.modernSustain, 0f, 1f);
-            target.modernRelease = EditorGUILayout.Slider("Release (Sec)", target.modernRelease, 0.01f, 3f);
-            EditorGUILayout.EndVertical();
-
-            // Section: Resonant Filter
-            EditorGUILayout.BeginVertical(sectionStyle);
-            GUILayout.Label("Resonant State-Variable Filter", EditorStyles.boldLabel);
-            target.modernFilterType = (ModernFilterType)EditorGUILayout.EnumPopup("Filter Mode", target.modernFilterType);
-            target.modernFilterCutoff = EditorGUILayout.Slider("Cutoff (Hz)", target.modernFilterCutoff, 40f, 18000f);
-            target.modernFilterResonance = EditorGUILayout.Slider("Resonance (Q)", target.modernFilterResonance, 0.5f, 10f);
-            target.modernFilterEnvAmount = EditorGUILayout.Slider("Filter Env Amount", target.modernFilterEnvAmount, -1f, 1f);
-            EditorGUILayout.EndVertical();
-
-            // Section: LFO Modulation
-            EditorGUILayout.BeginVertical(sectionStyle);
-            GUILayout.Label("LFO Modulation", EditorStyles.boldLabel);
-            target.lfoTarget = (LfoTarget)EditorGUILayout.EnumPopup("LFO Target", target.lfoTarget);
-            if (target.lfoTarget != LfoTarget.None)
-            {
-                target.lfoWaveform = (LfoWaveform)EditorGUILayout.EnumPopup("LFO Waveform", target.lfoWaveform);
-                target.lfoSpeed = EditorGUILayout.Slider("LFO Speed", target.lfoSpeed, 0f, 1f);
-                target.lfoDepth = EditorGUILayout.Slider("LFO Depth", target.lfoDepth, 0f, 1f);
-            }
-            EditorGUILayout.EndVertical();
-
-            // Section: Modern Effects
-            EditorGUILayout.BeginVertical(sectionStyle);
-            GUILayout.Label("Modern Space & Warmth", EditorStyles.boldLabel);
-            target.warmth = EditorGUILayout.Slider("Analog Warmth (Saturation)", target.warmth, 0f, 1f);
-            target.chorusMix = EditorGUILayout.Slider("Chorus Mix", target.chorusMix, 0f, 1f);
-            target.reverbMix = EditorGUILayout.Slider("Reverb Mix", target.reverbMix, 0f, 1f);
-            if (target.reverbMix > 0.01f)
-            {
-                target.reverbSize = EditorGUILayout.Slider("Reverb Room Size", target.reverbSize, 0.1f, 1f);
-            }
-            EditorGUILayout.EndVertical();
-
-            // Section: Stereo & Spatial
-            EditorGUILayout.BeginVertical(sectionStyle);
-            GUILayout.Label("Stereo & Panning", EditorStyles.boldLabel);
-            target.pan = EditorGUILayout.Slider("Pan (Left / Right)", target.pan, -1f, 1f);
-            target.stereoWidth = EditorGUILayout.Slider("Stereo Width", target.stereoWidth, 0f, 1f);
-            EditorGUILayout.EndVertical();
-
-            // Section: Mini-Sequencer (2 to 8 notes)
-            EditorGUILayout.BeginVertical(sectionStyle);
-            GUILayout.Label("Mini-Sequencer (Jingles & Dialog)", EditorStyles.boldLabel);
-            target.useSequencer = EditorGUILayout.Toggle("Enable Mini-Sequencer", target.useSequencer);
-            if (target.useSequencer)
-            {
-                if (target.sequencerNotes == null) target.sequencerNotes = new List<float> { 0f, 4f, 7f, 12f };
-                target.sequencerStepSec = EditorGUILayout.Slider("Step Interval (Sec)", target.sequencerStepSec, 0.04f, 0.6f);
-
-                GUILayout.BeginHorizontal();
-                if (GUILayout.Button("Add Note", EditorStyles.miniButton) && target.sequencerNotes.Count < 8)
+                if (!isNoise)
                 {
-                    target.sequencerNotes.Add(0f);
+                    EditorGUILayout.BeginVertical(sectionStyle);
+                    GUILayout.Label("Pitch & Unison", EditorStyles.boldLabel);
+                    target.modernPitchHz = EditorGUILayout.Slider("Pitch (Hz)", target.modernPitchHz, 20f, 3000f);
+                    target.modernPitchSlideSemitones = EditorGUILayout.Slider("Slide (Semitones)", target.modernPitchSlideSemitones, -36f, 36f);
+                    if (Mathf.Abs(target.modernPitchSlideSemitones) > 0.01f)
+                    {
+                        target.modernPitchSlideTime = EditorGUILayout.Slider("Slide Time (s)", target.modernPitchSlideTime, 0.05f, 3f);
+                    }
+                    target.unisonVoices = EditorGUILayout.IntSlider("Unison Voices", target.unisonVoices, 1, 5);
+                    if (target.unisonVoices > 1)
+                    {
+                        target.unisonDetune = EditorGUILayout.Slider("Detune Spread", target.unisonDetune, 0f, 1f);
+                    }
+                    EditorGUILayout.EndVertical();
                 }
-                if (GUILayout.Button("Remove Note", EditorStyles.miniButton) && target.sequencerNotes.Count > 2)
-                {
-                    target.sequencerNotes.RemoveAt(target.sequencerNotes.Count - 1);
-                }
-                if (GUILayout.Button("Jingle", EditorStyles.miniButton))
-                {
-                    target.sequencerNotes = new List<float> { 0f, 4f, 7f, 12f };
-                }
-                if (GUILayout.Button("Animalese", EditorStyles.miniButton))
-                {
-                    target.sequencerNotes = new List<float> { 0f, 3f, 7f, 5f, 2f };
-                }
-                GUILayout.EndHorizontal();
 
-                for (int n = 0; n < target.sequencerNotes.Count; n++)
-                {
-                    target.sequencerNotes[n] = EditorGUILayout.Slider($"Note #{n + 1} (Semitones)", target.sequencerNotes[n], -24f, 24f);
-                }
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("Exponential Envelope (ADSR)", EditorStyles.boldLabel);
+                target.modernAttack = EditorGUILayout.Slider("Attack (s)", target.modernAttack, 0.001f, 2f);
+                target.modernDecay = EditorGUILayout.Slider("Decay (s)", target.modernDecay, 0.01f, 3f);
+                target.modernSustain = EditorGUILayout.Slider("Sustain", target.modernSustain, 0f, 1f);
+                target.modernRelease = EditorGUILayout.Slider("Release (s)", target.modernRelease, 0.01f, 3f);
+                EditorGUILayout.EndVertical();
             }
-            EditorGUILayout.EndVertical();
-
-            // Section: Seamless Loopable Crossfade
-            EditorGUILayout.BeginVertical(sectionStyle);
-            GUILayout.Label("Seamless Loop (Ambience / Drones)", EditorStyles.boldLabel);
-            target.loopable = EditorGUILayout.Toggle("Loopable Crossfade", target.loopable);
-            if (target.loopable)
+            else if (modernSubTab == 1)
             {
-                target.loopCrossfadeSec = EditorGUILayout.Slider("Crossfade (Sec)", target.loopCrossfadeSec, 0.05f, 1.0f);
+                // TAB 1: FILTER & LFO
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("State-Variable Filter", EditorStyles.boldLabel);
+                target.modernFilterType = (ModernFilterType)EditorGUILayout.EnumPopup("Mode", target.modernFilterType);
+                target.modernFilterCutoff = EditorGUILayout.Slider("Cutoff (Hz)", target.modernFilterCutoff, 40f, 18000f);
+                target.modernFilterResonance = EditorGUILayout.Slider("Resonance (Q)", target.modernFilterResonance, 0.5f, 10f);
+                target.modernFilterEnvAmount = EditorGUILayout.Slider("Envelope Amount", target.modernFilterEnvAmount, -1f, 1f);
+                EditorGUILayout.EndVertical();
+
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("LFO Modulation", EditorStyles.boldLabel);
+                target.lfoTarget = (LfoTarget)EditorGUILayout.EnumPopup("Target", target.lfoTarget);
+                if (target.lfoTarget != LfoTarget.None)
+                {
+                    target.lfoWaveform = (LfoWaveform)EditorGUILayout.EnumPopup("Waveform", target.lfoWaveform);
+                    target.lfoSpeed = EditorGUILayout.Slider("Speed", target.lfoSpeed, 0f, 1f);
+                    target.lfoDepth = EditorGUILayout.Slider("Depth", target.lfoDepth, 0f, 1f);
+                }
+                EditorGUILayout.EndVertical();
             }
-            EditorGUILayout.EndVertical();
-        }
-
-        private void CreateModernPresetButton(SoundParameters target, string label, string presetId)
-        {
-            if (GUILayout.Button(label, GUILayout.Height(24)))
+            else
             {
-                ModernSynthEngine.GenerateModernPreset(target, presetId);
-                UpdateJsonTextArea();
-                PlayCurrentAudio();
+                // TAB 2: SPACE, SEQUENCER & LOOP
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("Space, Warmth & Stereo", EditorStyles.boldLabel);
+                target.warmth = EditorGUILayout.Slider("Warmth (Saturation)", target.warmth, 0f, 1f);
+                target.chorusMix = EditorGUILayout.Slider("Chorus Mix", target.chorusMix, 0f, 1f);
+                target.reverbMix = EditorGUILayout.Slider("Reverb Mix", target.reverbMix, 0f, 1f);
+                if (target.reverbMix > 0.01f)
+                {
+                    target.reverbSize = EditorGUILayout.Slider("Reverb Size", target.reverbSize, 0.1f, 1f);
+                }
+                target.pan = EditorGUILayout.Slider("Pan (L / R)", target.pan, -1f, 1f);
+                target.stereoWidth = EditorGUILayout.Slider("Stereo Width", target.stereoWidth, 0f, 1f);
+                EditorGUILayout.EndVertical();
+
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("Mini-Sequencer (2 - 8 Notes)", EditorStyles.boldLabel);
+                target.useSequencer = EditorGUILayout.Toggle("Enable Sequencer", target.useSequencer);
+                if (target.useSequencer)
+                {
+                    if (target.sequencerNotes == null) target.sequencerNotes = new List<float> { 0f, 4f, 7f, 12f };
+                    target.sequencerStepSec = EditorGUILayout.Slider("Step Interval (s)", target.sequencerStepSec, 0.04f, 0.6f);
+
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("+ Note", EditorStyles.miniButton) && target.sequencerNotes.Count < 8)
+                    {
+                        target.sequencerNotes.Add(0f);
+                    }
+                    if (GUILayout.Button("- Note", EditorStyles.miniButton) && target.sequencerNotes.Count > 2)
+                    {
+                        target.sequencerNotes.RemoveAt(target.sequencerNotes.Count - 1);
+                    }
+                    if (GUILayout.Button("Arp Up", EditorStyles.miniButton))
+                    {
+                        target.sequencerNotes = new List<float> { 0f, 4f, 7f, 12f };
+                    }
+                    if (GUILayout.Button("Chatter", EditorStyles.miniButton))
+                    {
+                        target.sequencerNotes = new List<float> { 0f, 3f, 7f, 5f, 2f };
+                    }
+                    GUILayout.EndHorizontal();
+
+                    for (int n = 0; n < target.sequencerNotes.Count; n++)
+                    {
+                        target.sequencerNotes[n] = EditorGUILayout.Slider($"Step {n + 1} (st)", target.sequencerNotes[n], -24f, 24f);
+                    }
+                }
+                EditorGUILayout.EndVertical();
+
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("Seamless Loop", EditorStyles.boldLabel);
+                target.loopable = EditorGUILayout.Toggle("Loopable Crossfade", target.loopable);
+                if (target.loopable)
+                {
+                    target.loopCrossfadeSec = EditorGUILayout.Slider("Crossfade (s)", target.loopCrossfadeSec, 0.05f, 1.0f);
+                }
+                EditorGUILayout.EndVertical();
             }
         }
 
@@ -790,17 +780,20 @@ namespace RetroSoundSynthesizer.Editor
             // Big Preview Play Button
             Color originalColor = GUI.backgroundColor;
             GUI.backgroundColor = new Color(0.2f, 0.8f, 0.4f);
-            if (GUILayout.Button("PLAY PREVIEW (FULL MIX)", GUILayout.Height(46)))
+            if (GUILayout.Button("PLAY PREVIEW (FULL MIX)", GUILayout.Height(40)))
             {
                 PlayCurrentAudio();
             }
             GUI.backgroundColor = originalColor;
 
+            // Compact Waveform Preview
+            DrawWaveformPreview();
+
             if (activeLayerIndex >= 0 && currentSound.layers != null && activeLayerIndex < currentSound.layers.Count)
             {
                 GUILayout.Space(3);
                 GUI.backgroundColor = new Color(0.3f, 0.7f, 1.0f);
-                if (GUILayout.Button($"SOLO: PREVIEW LAYER #{activeLayerIndex + 1}", GUILayout.Height(28)))
+                if (GUILayout.Button($"SOLO: PREVIEW LAYER #{activeLayerIndex + 1}", GUILayout.Height(24)))
                 {
                     PlayActiveLayerOnly();
                 }
@@ -811,13 +804,13 @@ namespace RetroSoundSynthesizer.Editor
 
             // Preset local mutator buttons
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Randomize Settings"))
+            if (GUILayout.Button("Randomize"))
             {
                 target.Randomize();
                 UpdateJsonTextArea();
                 PlayCurrentAudio();
             }
-            if (GUILayout.Button("Mutate Local"))
+            if (GUILayout.Button("Mutate"))
             {
                 SynthEngine.Mutate(target, 0.06f);
                 UpdateJsonTextArea();
@@ -838,56 +831,55 @@ namespace RetroSoundSynthesizer.Editor
             }
             GUILayout.EndHorizontal();
 
-            GUILayout.Space(10);
+            GUILayout.Space(6);
 
-            // Audition History Section (Super convenient!)
+            // Collapsible Audition History
             if (auditionHistory.Count > 0)
             {
                 EditorGUILayout.BeginVertical(sectionStyle);
-                GUILayout.Label("Historial de Audicion", EditorStyles.boldLabel);
-                GUILayout.Label("Haz click para restaurar un sonido previo:", EditorStyles.miniLabel);
-                GUILayout.Space(4);
-
-                for (int h = auditionHistory.Count - 1; h >= 0; h--)
-                {
-                    var histItem = auditionHistory[h];
-                    string waveInfo = histItem.baseSound.synthMode == SynthMode.Modern
-                        ? $"Modern: {histItem.baseSound.modernWaveType}"
-                        : histItem.baseSound.waveType.ToString();
-                    string label = $"{auditionHistory.Count - h}. {histItem.baseSound.soundName} ({waveInfo})";
-                    if (histItem.layers != null && histItem.layers.Count > 0)
-                    {
-                        label += $" [{histItem.layers.Count + 1} capas]";
-                    }
-                    if (histItem.baseSound.lfoTarget != LfoTarget.None)
-                    {
-                        label += " +LFO";
-                    }
-
-                    GUILayout.BeginHorizontal();
-                    if (GUILayout.Button(label, EditorStyles.miniButtonLeft, GUILayout.Height(20)))
-                    {
-                        currentSound = histItem.Clone();
-                        activeLayerIndex = -1; // Reset selection to base
-                        UpdateJsonTextArea();
-
-                        // Play immediately
-                        float[] buffer = SynthEngine.Synthesize(currentSound, out int channels);
-                        PlayPreview(buffer, currentSound.baseSound.sampleRate, channels);
-                    }
-                    if (GUILayout.Button("X", GUILayout.Width(25), GUILayout.Height(20)))
-                    {
-                        auditionHistory.RemoveAt(h);
-                    }
-                    GUILayout.EndHorizontal();
-                }
-
-                if (GUILayout.Button("Borrar Historial", EditorStyles.miniButton, GUILayout.Height(20)))
+                EditorGUILayout.BeginHorizontal();
+                showHistoryFoldout = EditorGUILayout.Foldout(showHistoryFoldout, $"Audition History ({auditionHistory.Count})", true, EditorStyles.foldoutHeader);
+                if (GUILayout.Button("Clear", EditorStyles.miniButton, GUILayout.Width(48)))
                 {
                     auditionHistory.Clear();
                 }
+                EditorGUILayout.EndHorizontal();
+
+                if (showHistoryFoldout)
+                {
+                    historyScrollPos = EditorGUILayout.BeginScrollView(historyScrollPos, GUILayout.MaxHeight(120));
+                    for (int h = auditionHistory.Count - 1; h >= 0; h--)
+                    {
+                        var histItem = auditionHistory[h];
+                        string waveInfo = histItem.baseSound.synthMode == SynthMode.Modern
+                            ? $"M:{histItem.baseSound.modernWaveType}"
+                            : histItem.baseSound.waveType.ToString();
+                        string label = $"{auditionHistory.Count - h}. {histItem.baseSound.soundName} ({waveInfo})";
+                        if (histItem.layers != null && histItem.layers.Count > 0)
+                        {
+                            label += $" [{histItem.layers.Count + 1}L]";
+                        }
+
+                        GUILayout.BeginHorizontal();
+                        if (GUILayout.Button(label, EditorStyles.miniButtonLeft, GUILayout.Height(19)))
+                        {
+                            currentSound = histItem.Clone();
+                            activeLayerIndex = -1;
+                            UpdateJsonTextArea();
+
+                            float[] buffer = SynthEngine.Synthesize(currentSound, out int channels);
+                            PlayPreview(buffer, currentSound.baseSound.sampleRate, channels);
+                        }
+                        if (GUILayout.Button("X", GUILayout.Width(22), GUILayout.Height(19)))
+                        {
+                            auditionHistory.RemoveAt(h);
+                        }
+                        GUILayout.EndHorizontal();
+                    }
+                    EditorGUILayout.EndScrollView();
+                }
                 EditorGUILayout.EndVertical();
-                GUILayout.Space(10);
+                GUILayout.Space(6);
             }
 
             // Export format options
@@ -945,14 +937,17 @@ namespace RetroSoundSynthesizer.Editor
             }
             GUI.backgroundColor = Color.white;
 
-            GUILayout.Space(8);
-            GUILayout.Label("Batch Export (Variations)", EditorStyles.miniBoldLabel);
-            batchVariationCount = EditorGUILayout.IntSlider("Variations Count", batchVariationCount, 2, 10);
-            batchVariationJitter = EditorGUILayout.Slider("Variation Jitter", batchVariationJitter, 0.02f, 0.35f);
-            if (GUILayout.Button($"EXPORT {batchVariationCount} VARIATIONS (.WAV)", GUILayout.Height(26)))
+            GUILayout.Space(6);
+            showBatchExportFoldout = EditorGUILayout.Foldout(showBatchExportFoldout, "Batch Export (Variations)", true);
+            if (showBatchExportFoldout)
             {
-                int count = WavExporter.ExportBatchVariations(currentSound, batchVariationCount, batchVariationJitter, currentSound.baseSound.soundName, exportFolder);
-                EditorUtility.DisplayDialog("Batch Export", $"Exported {count} WAV variations to:\n{exportFolder}", "OK");
+                batchVariationCount = EditorGUILayout.IntSlider("Variations Count", batchVariationCount, 2, 10);
+                batchVariationJitter = EditorGUILayout.Slider("Variation Jitter", batchVariationJitter, 0.02f, 0.35f);
+                if (GUILayout.Button($"EXPORT {batchVariationCount} VARIATIONS (.WAV)", GUILayout.Height(26)))
+                {
+                    int count = WavExporter.ExportBatchVariations(currentSound, batchVariationCount, batchVariationJitter, currentSound.baseSound.soundName, exportFolder);
+                    EditorUtility.DisplayDialog("Batch Export", $"Exported {count} WAV variations to:\n{exportFolder}", "OK");
+                }
             }
             EditorGUILayout.EndVertical();
 
@@ -960,13 +955,14 @@ namespace RetroSoundSynthesizer.Editor
 
             // Batch & Clipboard Operations
             EditorGUILayout.BeginVertical(sectionStyle);
-            
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("JSON Serialization Data", EditorStyles.boldLabel);
-            GUILayout.FlexibleSpace();
-            GUILayout.Label("Height", EditorStyles.miniLabel);
-            jsonTextAreaHeight = EditorGUILayout.Slider("", jsonTextAreaHeight, 80f, 450f, GUILayout.Width(130));
-            GUILayout.EndHorizontal();
+            showJsonFoldout = EditorGUILayout.Foldout(showJsonFoldout, "JSON Serialization & Pack", true, EditorStyles.foldoutHeader);
+            if (showJsonFoldout)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.FlexibleSpace();
+                GUILayout.Label("Height", EditorStyles.miniLabel);
+                jsonTextAreaHeight = EditorGUILayout.Slider("", jsonTextAreaHeight, 80f, 450f, GUILayout.Width(130));
+                GUILayout.EndHorizontal();
 
             // Scrollable Text Area
             jsonTextScrollPos = EditorGUILayout.BeginScrollView(jsonTextScrollPos, GUILayout.Height(jsonTextAreaHeight));
@@ -1043,9 +1039,10 @@ namespace RetroSoundSynthesizer.Editor
                 GUI.backgroundColor = prevColor;
                 GUILayout.Label($"Batch mode active: {currentPack.sounds.Count} sounds loaded in the pack.", EditorStyles.miniBoldLabel);
             }
-            else
-            {
-                GUILayout.Label("Single sound mode active.", EditorStyles.miniLabel);
+                else
+                {
+                    GUILayout.Label("Single sound mode active.", EditorStyles.miniLabel);
+                }
             }
 
             EditorGUILayout.EndVertical();
@@ -1089,8 +1086,75 @@ namespace RetroSoundSynthesizer.Editor
             PlayPreview(buffer, currentSound.baseSound.sampleRate, stereo ? 2 : 1);
         }
 
+        private void DrawWaveformPreview()
+        {
+            GUILayout.Space(4);
+            Rect rect = GUILayoutUtility.GetRect(100, 48, GUILayout.ExpandWidth(true));
+            EditorGUI.DrawRect(rect, new Color(0.11f, 0.13f, 0.16f, 1f));
+
+            float midY = rect.y + rect.height * 0.5f;
+            EditorGUI.DrawRect(new Rect(rect.x, midY, rect.width, 1f), new Color(1f, 1f, 1f, 0.12f));
+
+            if (previewWaveformPeaks != null && previewWaveformPeaks.Length > 0)
+            {
+                int bars = previewWaveformPeaks.Length;
+                float barWidth = rect.width / bars;
+                Color waveColor = new Color(0.25f, 0.78f, 1.0f, 0.9f);
+                for (int i = 0; i < bars; i++)
+                {
+                    float amp = Mathf.Clamp01(previewWaveformPeaks[i]);
+                    float h = Mathf.Max(1f, amp * (rect.height - 6f));
+                    Rect barRect = new Rect(rect.x + i * barWidth, midY - h * 0.5f, Mathf.Max(1f, barWidth - 0.5f), h);
+                    EditorGUI.DrawRect(barRect, waveColor);
+                }
+
+                GUIStyle durStyle = new GUIStyle(EditorStyles.miniLabel)
+                {
+                    alignment = TextAnchor.UpperRight,
+                    normal = { textColor = new Color(0.75f, 0.85f, 0.95f, 0.85f) }
+                };
+                GUI.Label(new Rect(rect.x, rect.y + 2, rect.width - 4, 16), $"{previewDurationSec:0.00}s", durStyle);
+            }
+            else
+            {
+                GUIStyle hintStyle = new GUIStyle(EditorStyles.centeredGreyMiniLabel);
+                GUI.Label(rect, "Press Play Preview to view waveform", hintStyle);
+            }
+        }
+
+        private void UpdateWaveformPreview(float[] samples, int channels)
+        {
+            if (samples == null || samples.Length == 0)
+            {
+                previewWaveformPeaks = null;
+                previewDurationSec = 0f;
+                return;
+            }
+
+            int frames = samples.Length / Mathf.Max(1, channels);
+            previewDurationSec = frames / 44100.0f;
+
+            const int bins = 96;
+            previewWaveformPeaks = new float[bins];
+            int step = Mathf.Max(1, frames / bins);
+
+            for (int b = 0; b < bins; b++)
+            {
+                int start = b * step;
+                int end = Mathf.Min(frames, start + step);
+                float peak = 0f;
+                for (int f = start; f < end; f++)
+                {
+                    float val = Mathf.Abs(samples[f * channels]);
+                    if (val > peak) peak = val;
+                }
+                previewWaveformPeaks[b] = peak;
+            }
+        }
+
         private void PlayPreview(float[] samples, SampleRateOption rateOption, int channels = 1)
         {
+            UpdateWaveformPreview(samples, channels);
             StopPreview();
 
             // 1. Export the procedural samples to a temporary WAV asset

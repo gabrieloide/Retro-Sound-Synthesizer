@@ -70,6 +70,12 @@ namespace RetroSoundSynthesizer.Runtime
         HighPass = 2
     }
 
+    public enum SubOscWaveType
+    {
+        Sine = 0,
+        Triangle = 1
+    }
+
     [Serializable]
     public class SoundParameters
     {
@@ -192,6 +198,34 @@ namespace RetroSoundSynthesizer.Runtime
         public bool loopable = false;
         [Range(0.05f, 1.0f)] public float loopCrossfadeSec = 0.25f;
 
+        // 1. Transient Shaper (Micro-attack click / punch)
+        [Range(0f, 1f)] public float transientAmount = 0.0f;
+        [Range(200f, 8000f)] public float transientToneHz = 2400f;
+        [Range(2f, 40f)] public float transientSnapMs = 12f;
+
+        // 2. Sub-Oscillator (-1 / -2 Octaves)
+        [Range(0f, 1f)] public float subOscMix = 0.0f;
+        [Range(1, 2)] public int subOscOctave = 1;
+        public SubOscWaveType subOscType = SubOscWaveType.Sine;
+
+        // 3. Dual Oscillator Mix (Osc B)
+        public bool useOscB = false;
+        public ModernWaveType oscBWaveType = ModernWaveType.PinkNoise;
+        [Range(0f, 1f)] public float oscBMix = 0.35f;
+        [Range(-24f, 24f)] public float oscBDetuneSemitones = 0.0f;
+
+        // 4. Stereo Delay (Damped Feedback)
+        [Range(0f, 1f)] public float delayMix = 0.0f;
+        [Range(0.03f, 0.8f)] public float delayTimeSec = 0.22f;
+        [Range(0f, 0.85f)] public float delayFeedback = 0.42f;
+        [Range(0f, 1f)] public float delayDamping = 0.45f;
+
+        // 5. 3-Band EQ & Soft Output Compressor
+        [Range(-12f, 12f)] public float eqLowDb = 0.0f;
+        [Range(-12f, 12f)] public float eqMidDb = 0.0f;
+        [Range(-12f, 12f)] public float eqHighDb = 0.0f;
+        [Range(0f, 1f)] public float compressorAmount = 0.0f;
+
         public SoundParameters Clone()
         {
             return new SoundParameters
@@ -261,7 +295,25 @@ namespace RetroSoundSynthesizer.Runtime
                 sequencerStepSec = this.sequencerStepSec,
                 sequencerNotes = this.sequencerNotes != null ? new List<float>(this.sequencerNotes) : new List<float>(),
                 loopable = this.loopable,
-                loopCrossfadeSec = this.loopCrossfadeSec
+                loopCrossfadeSec = this.loopCrossfadeSec,
+                transientAmount = this.transientAmount,
+                transientToneHz = this.transientToneHz,
+                transientSnapMs = this.transientSnapMs,
+                subOscMix = this.subOscMix,
+                subOscOctave = this.subOscOctave,
+                subOscType = this.subOscType,
+                useOscB = this.useOscB,
+                oscBWaveType = this.oscBWaveType,
+                oscBMix = this.oscBMix,
+                oscBDetuneSemitones = this.oscBDetuneSemitones,
+                delayMix = this.delayMix,
+                delayTimeSec = this.delayTimeSec,
+                delayFeedback = this.delayFeedback,
+                delayDamping = this.delayDamping,
+                eqLowDb = this.eqLowDb,
+                eqMidDb = this.eqMidDb,
+                eqHighDb = this.eqHighDb,
+                compressorAmount = this.compressorAmount
             };
         }
 

@@ -33,10 +33,11 @@ namespace RetroSoundSynthesizer.Runtime
             // Hold sustain briefly if sustain > 0 so it has audible body
             float sustainHoldSec = sustainLevel > 0.001f ? 0.12f : 0.0f;
             float dryDurationSec = attackSec + decaySec + sustainHoldSec + releaseSec;
+            float delayTailSec = (p.delayMix > 0.01f) ? Mathf.Min(2.5f, p.delayTimeSec * (1.2f + p.delayFeedback * 3.5f)) : 0.0f;
             float reverbTailSec = (p.reverbMix > 0.01f) ? (0.35f + p.reverbSize * 1.85f) : 0.0f;
 
             int drySamples = Mathf.CeilToInt(dryDurationSec * SAMPLE_RATE);
-            int totalSamples = Mathf.CeilToInt((dryDurationSec + reverbTailSec) * SAMPLE_RATE);
+            int totalSamples = Mathf.CeilToInt((dryDurationSec + Mathf.Max(delayTailSec, reverbTailSec)) * SAMPLE_RATE);
             if (totalSamples < 64) totalSamples = 64;
 
             float[] buffer = new float[totalSamples];
@@ -95,6 +96,35 @@ namespace RetroSoundSynthesizer.Runtime
             // LFO state
             float lfoPhase = 0f;
             float lfoHz = 0.2f + p.lfoSpeed * p.lfoSpeed * 18.0f;
+
+            // Sub-Oscillator & Osc B state
+            float subPhase = 0f;
+            float oscBPhase = 0f;
+            float oscBModPhase = 0f;
+            float oscBPinkB0 = 0f, oscBPinkB1 = 0f, oscBPinkB2 = 0f;
+
+            // Micro-Transient Attack state (2-pole bandpass resonator)
+            float transLow = 0f, transBand = 0f;
+            float transDecayTau = Mathf.Max(0.002f, p.transientSnapMs * 0.001f);
+            float transF = 2.0f * Mathf.Sin(Mathf.PI * Mathf.Min(p.transientToneHz / SAMPLE_RATE * 0.5f, 0.45f));
+
+            // Damped Feedback Delay line (up to 1.0s)
+            int delayBufSize = SAMPLE_RATE;
+            float[] delayBuf = (p.delayMix > 0.01f) ? new float[delayBufSize] : null;
+            int delayWritePos = 0;
+            int delayTapSamples = Mathf.Clamp(Mathf.RoundToInt(p.delayTimeSec * SAMPLE_RATE), 64, delayBufSize - 1);
+            float delayLpState = 0f;
+
+            // 3-Band Biquad EQ (Low Shelf 120Hz, Mid Peak 1000Hz, High Shelf 6000Hz)
+            bool eqActive = Mathf.Abs(p.eqLowDb) > 0.05f || Mathf.Abs(p.eqMidDb) > 0.05f || Mathf.Abs(p.eqHighDb) > 0.05f;
+            Biquad eqLow = Biquad.CreateLowShelf(SAMPLE_RATE, 120f, 0.707f, p.eqLowDb);
+            Biquad eqMid = Biquad.CreatePeak(SAMPLE_RATE, 1000f, 1.0f, p.eqMidDb);
+            Biquad eqHigh = Biquad.CreateHighShelf(SAMPLE_RATE, 6000f, 0.707f, p.eqHighDb);
+
+            // Soft Output Compressor state
+            float compEnv = 0f;
+            float compAttackCoef = Mathf.Exp(-1.0f / (0.005f * SAMPLE_RATE));
+            float compReleaseCoef = Mathf.Exp(-1.0f / (0.080f * SAMPLE_RATE));
 
             // Chorus delay line (max 40ms)
             int chorusBufSize = 2048;
@@ -308,6 +338,63 @@ namespace RetroSoundSynthesizer.Runtime
                         drySample = (outF1 * 0.7f + outF2 * 0.45f) * 0.65f;
                     }
 
+                    // 4b. Dual Oscillator B Mix
+                    if (p.useOscB && p.oscBMix > 0.001f)
+                    {
+                        float oscBFreq = Mathf.Clamp(baseFreq * Mathf.Pow(2.0f, p.oscBDetuneSemitones / 12.0f), 20f, 16000f);
+                        float oscBDt = oscBFreq * invSampleRate;
+                        oscBPhase += oscBDt;
+                        if (oscBPhase >= 1.0f) oscBPhase -= 1.0f;
+
+                        float oscBSample = 0f;
+                        switch (p.oscBWaveType)
+                        {
+                            case ModernWaveType.SmoothSine:
+                                oscBSample = Mathf.Sin(oscBPhase * TWO_PI);
+                                break;
+                            case ModernWaveType.PolyBLEPSaw:
+                                oscBSample = (2.0f * oscBPhase - 1.0f) - PolyBLEP(oscBPhase, oscBDt);
+                                break;
+                            case ModernWaveType.PolyBLEPSquare:
+                                oscBSample = (oscBPhase < 0.5f ? 1.0f : -1.0f) + PolyBLEP(oscBPhase, oscBDt) - PolyBLEP((oscBPhase + 0.5f) % 1.0f, oscBDt);
+                                break;
+                            case ModernWaveType.Triangle:
+                                oscBSample = 1.0f - 4.0f * Mathf.Abs(Mathf.Round(oscBPhase - 0.25f) - (oscBPhase - 0.25f));
+                                break;
+                            case ModernWaveType.FM_Bell:
+                                float modBDt = oscBFreq * p.fmRatio * invSampleRate;
+                                oscBModPhase += modBDt;
+                                if (oscBModPhase >= 1.0f) oscBModPhase -= 1.0f;
+                                float fmEnvB = Mathf.Exp(-t / Mathf.Max(0.01f, p.fmDecay));
+                                oscBSample = Mathf.Sin(oscBPhase * TWO_PI + Mathf.Sin(oscBModPhase * TWO_PI) * p.fmDepth * fmEnvB);
+                                break;
+                            case ModernWaveType.WhiteNoise:
+                                oscBSample = (float)(rand.NextDouble() * 2.0 - 1.0);
+                                break;
+                            case ModernWaveType.PinkNoise:
+                            default:
+                                float wB = (float)(rand.NextDouble() * 2.0 - 1.0);
+                                oscBPinkB0 = 0.99765f * oscBPinkB0 + wB * 0.0990460f;
+                                oscBPinkB1 = 0.96300f * oscBPinkB1 + wB * 0.2965164f;
+                                oscBPinkB2 = 0.57000f * oscBPinkB2 + wB * 1.0526913f;
+                                oscBSample = (oscBPinkB0 + oscBPinkB1 + oscBPinkB2 + wB * 0.1848f) * 0.22f;
+                                break;
+                        }
+                        drySample = Mathf.Lerp(drySample, oscBSample, p.oscBMix);
+                    }
+
+                    // 4c. Sub-Oscillator (-1 or -2 Octaves)
+                    if (p.subOscMix > 0.001f)
+                    {
+                        float subFreq = Mathf.Max(20f, baseFreq / (1 << Mathf.Clamp(p.subOscOctave, 1, 2)));
+                        subPhase += subFreq * invSampleRate;
+                        if (subPhase >= 1.0f) subPhase -= 1.0f;
+                        float subSample = (p.subOscType == SubOscWaveType.Sine)
+                            ? Mathf.Sin(subPhase * TWO_PI)
+                            : 1.0f - 4.0f * Mathf.Abs(Mathf.Round(subPhase - 0.25f) - (subPhase - 0.25f));
+                        drySample += subSample * p.subOscMix * 0.7f;
+                    }
+
                     // 5. Main Resonant State-Variable Filter (2x oversampled)
                     float cutoffHz = p.modernFilterCutoff;
                     if (Mathf.Abs(p.modernFilterEnvAmount) > 0.001f)
@@ -348,6 +435,22 @@ namespace RetroSoundSynthesizer.Runtime
                     }
                     drySample *= activeEnv;
 
+                    // 5b. Micro-Transient Attack Click / Snap
+                    if (p.transientAmount > 0.001f && t < transDecayTau * 5.0f)
+                    {
+                        float transEnv = Mathf.Exp(-t / transDecayTau);
+                        float transNoise = (float)(rand.NextDouble() * 2.0 - 1.0);
+                        float transOut = 0f;
+                        for (int os = 0; os < 2; os++)
+                        {
+                            transLow += transF * transBand;
+                            float transHigh = transNoise - transLow - 0.35f * transBand;
+                            transBand += transF * transHigh;
+                            transOut = transBand;
+                        }
+                        drySample += transOut * transEnv * p.transientAmount * 1.35f;
+                    }
+
                     // Warmth (tanh soft saturation)
                     if (p.warmth > 0.01f)
                     {
@@ -374,6 +477,18 @@ namespace RetroSoundSynthesizer.Runtime
 
                     processed = Mathf.Lerp(drySample, (drySample + delayed) * 0.7f, p.chorusMix);
                     chorusWritePos = (chorusWritePos + 1) % chorusBufSize;
+                }
+
+                // 6b. Damped Feedback Delay
+                if (delayBuf != null && p.delayMix > 0.01f)
+                {
+                    int readIdx = delayWritePos - delayTapSamples;
+                    if (readIdx < 0) readIdx += delayBufSize;
+                    float delayed = delayBuf[readIdx];
+                    delayLpState = delayed * (1.0f - p.delayDamping * 0.7f) + delayLpState * (p.delayDamping * 0.7f);
+                    delayBuf[delayWritePos] = processed + delayLpState * Mathf.Clamp(p.delayFeedback, 0f, 0.85f);
+                    delayWritePos = (delayWritePos + 1) % delayBufSize;
+                    processed = processed + delayed * p.delayMix;
                 }
 
                 // 7. Schroeder Reverb (4 parallel damped combs + 2 series allpass)
@@ -403,6 +518,35 @@ namespace RetroSoundSynthesizer.Runtime
                     }
 
                     processed = processed * (1.0f - p.reverbMix * 0.5f) + revOut * p.reverbMix;
+                }
+
+                // 8. 3-Band Parametric EQ
+                if (eqActive)
+                {
+                    processed = eqLow.Process(processed);
+                    processed = eqMid.Process(processed);
+                    processed = eqHigh.Process(processed);
+                }
+
+                // 9. Soft Output Compressor
+                if (p.compressorAmount > 0.01f)
+                {
+                    float absIn = Mathf.Abs(processed);
+                    compEnv = (absIn > compEnv)
+                        ? compAttackCoef * compEnv + (1.0f - compAttackCoef) * absIn
+                        : compReleaseCoef * compEnv + (1.0f - compReleaseCoef) * absIn;
+
+                    float thresh = Mathf.Lerp(0.75f, 0.22f, p.compressorAmount);
+                    float ratio = 1.0f + p.compressorAmount * 5.0f;
+                    float gain = 1.0f;
+                    if (compEnv > thresh)
+                    {
+                        float over = compEnv / thresh;
+                        float compressed = Mathf.Pow(over, 1.0f / ratio);
+                        gain = compressed / over;
+                    }
+                    float makeup = 1.0f + p.compressorAmount * 0.65f;
+                    processed *= gain * makeup;
                 }
 
                 float finalSample = processed * masterGain;
@@ -881,6 +1025,76 @@ namespace RetroSoundSynthesizer.Runtime
             if (B()) p.modernFilterResonance = Mathf.Clamp(p.modernFilterResonance + M() * 2.0f, 0.5f, 10f);
             if (B()) p.warmth = Mathf.Clamp01(p.warmth + M());
             if (B()) p.reverbMix = Mathf.Clamp01(p.reverbMix + M());
+        }
+
+        private struct Biquad
+        {
+            private float b0, b1, b2, a1, a2;
+            private float x1, x2, y1, y2;
+
+            public float Process(float x)
+            {
+                float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+                x2 = x1; x1 = x;
+                y2 = y1; y1 = y;
+                return y;
+            }
+
+            public static Biquad CreateLowShelf(float sampleRate, float freq, float q, float gainDb)
+            {
+                Biquad bq = new Biquad();
+                if (Mathf.Abs(gainDb) < 0.05f) { bq.b0 = 1f; return bq; }
+                float A = Mathf.Pow(10f, gainDb / 40f);
+                float w0 = TWO_PI * freq / sampleRate;
+                float cosW0 = Mathf.Cos(w0);
+                float alpha = Mathf.Sin(w0) / (2f * q);
+                float twoSqrtAAlpha = 2f * Mathf.Sqrt(A) * alpha;
+
+                float a0 = (A + 1f) + (A - 1f) * cosW0 + twoSqrtAAlpha;
+                bq.b0 = (A * ((A + 1f) - (A - 1f) * cosW0 + twoSqrtAAlpha)) / a0;
+                bq.b1 = (2f * A * ((A - 1f) - (A + 1f) * cosW0)) / a0;
+                bq.b2 = (A * ((A + 1f) - (A - 1f) * cosW0 - twoSqrtAAlpha)) / a0;
+                bq.a1 = (-2f * ((A - 1f) + (A + 1f) * cosW0)) / a0;
+                bq.a2 = ((A + 1f) + (A - 1f) * cosW0 - twoSqrtAAlpha) / a0;
+                return bq;
+            }
+
+            public static Biquad CreateHighShelf(float sampleRate, float freq, float q, float gainDb)
+            {
+                Biquad bq = new Biquad();
+                if (Mathf.Abs(gainDb) < 0.05f) { bq.b0 = 1f; return bq; }
+                float A = Mathf.Pow(10f, gainDb / 40f);
+                float w0 = TWO_PI * freq / sampleRate;
+                float cosW0 = Mathf.Cos(w0);
+                float alpha = Mathf.Sin(w0) / (2f * q);
+                float twoSqrtAAlpha = 2f * Mathf.Sqrt(A) * alpha;
+
+                float a0 = (A + 1f) - (A - 1f) * cosW0 + twoSqrtAAlpha;
+                bq.b0 = (A * ((A + 1f) + (A - 1f) * cosW0 + twoSqrtAAlpha)) / a0;
+                bq.b1 = (-2f * A * ((A - 1f) + (A + 1f) * cosW0)) / a0;
+                bq.b2 = (A * ((A + 1f) + (A - 1f) * cosW0 - twoSqrtAAlpha)) / a0;
+                bq.a1 = (2f * ((A - 1f) - (A + 1f) * cosW0)) / a0;
+                bq.a2 = ((A + 1f) - (A - 1f) * cosW0 - twoSqrtAAlpha) / a0;
+                return bq;
+            }
+
+            public static Biquad CreatePeak(float sampleRate, float freq, float q, float gainDb)
+            {
+                Biquad bq = new Biquad();
+                if (Mathf.Abs(gainDb) < 0.05f) { bq.b0 = 1f; return bq; }
+                float A = Mathf.Pow(10f, gainDb / 40f);
+                float w0 = TWO_PI * freq / sampleRate;
+                float cosW0 = Mathf.Cos(w0);
+                float alpha = Mathf.Sin(w0) / (2f * q);
+
+                float a0 = 1f + alpha / A;
+                bq.b0 = (1f + alpha * A) / a0;
+                bq.b1 = (-2f * cosW0) / a0;
+                bq.b2 = (1f - alpha * A) / a0;
+                bq.a1 = (-2f * cosW0) / a0;
+                bq.a2 = (1f - alpha / A) / a0;
+                return bq;
+            }
         }
     }
 }

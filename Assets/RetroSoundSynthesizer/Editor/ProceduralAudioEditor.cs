@@ -521,6 +521,32 @@ namespace RetroSoundSynthesizer.Editor
                     target.formantVowel = EditorGUILayout.Slider("Vowel (oo - ah - ee)", target.formantVowel, 0f, 1f);
                     target.formantShift = EditorGUILayout.Slider("Formant Shift", target.formantShift, 0.5f, 2f);
                 }
+
+                GUILayout.Space(4);
+                target.useOscB = EditorGUILayout.Toggle("Dual Oscillator (Osc B)", target.useOscB);
+                if (target.useOscB)
+                {
+                    target.oscBWaveType = (ModernWaveType)EditorGUILayout.EnumPopup("Osc B Waveform", target.oscBWaveType);
+                    target.oscBMix = EditorGUILayout.Slider("Osc B Mix", target.oscBMix, 0f, 1f);
+                    target.oscBDetuneSemitones = EditorGUILayout.Slider("Osc B Detune (st)", target.oscBDetuneSemitones, -24f, 24f);
+                }
+
+                target.subOscMix = EditorGUILayout.Slider("Sub-Oscillator Mix", target.subOscMix, 0f, 1f);
+                if (target.subOscMix > 0.01f)
+                {
+                    target.subOscOctave = EditorGUILayout.IntSlider("Sub-Osc Octave (-1/-2)", target.subOscOctave, 1, 2);
+                    target.subOscType = (SubOscWaveType)EditorGUILayout.EnumPopup("Sub-Osc Shape", target.subOscType);
+                }
+                EditorGUILayout.EndVertical();
+
+                EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("Transient Attack", EditorStyles.boldLabel);
+                target.transientAmount = EditorGUILayout.Slider("Transient Amount", target.transientAmount, 0f, 1f);
+                if (target.transientAmount > 0.01f)
+                {
+                    target.transientToneHz = EditorGUILayout.Slider("Transient Tone (Hz)", target.transientToneHz, 200f, 8000f);
+                    target.transientSnapMs = EditorGUILayout.Slider("Transient Snap (ms)", target.transientSnapMs, 2f, 40f);
+                }
                 EditorGUILayout.EndVertical();
 
                 if (!isNoise)
@@ -561,6 +587,14 @@ namespace RetroSoundSynthesizer.Editor
                 EditorGUILayout.EndVertical();
 
                 EditorGUILayout.BeginVertical(sectionStyle);
+                GUILayout.Label("3-Band EQ & Compressor", EditorStyles.boldLabel);
+                target.eqLowDb = EditorGUILayout.Slider("Low (120 Hz dB)", target.eqLowDb, -12f, 12f);
+                target.eqMidDb = EditorGUILayout.Slider("Mid (1 kHz dB)", target.eqMidDb, -12f, 12f);
+                target.eqHighDb = EditorGUILayout.Slider("High (6 kHz dB)", target.eqHighDb, -12f, 12f);
+                target.compressorAmount = EditorGUILayout.Slider("Output Compressor", target.compressorAmount, 0f, 1f);
+                EditorGUILayout.EndVertical();
+
+                EditorGUILayout.BeginVertical(sectionStyle);
                 GUILayout.Label("LFO Modulation", EditorStyles.boldLabel);
                 target.lfoTarget = (LfoTarget)EditorGUILayout.EnumPopup("Target", target.lfoTarget);
                 if (target.lfoTarget != LfoTarget.None)
@@ -578,6 +612,13 @@ namespace RetroSoundSynthesizer.Editor
                 GUILayout.Label("Space, Warmth & Stereo", EditorStyles.boldLabel);
                 target.warmth = EditorGUILayout.Slider("Warmth (Saturation)", target.warmth, 0f, 1f);
                 target.chorusMix = EditorGUILayout.Slider("Chorus Mix", target.chorusMix, 0f, 1f);
+                target.delayMix = EditorGUILayout.Slider("Delay Mix", target.delayMix, 0f, 1f);
+                if (target.delayMix > 0.01f)
+                {
+                    target.delayTimeSec = EditorGUILayout.Slider("Delay Time (s)", target.delayTimeSec, 0.03f, 0.8f);
+                    target.delayFeedback = EditorGUILayout.Slider("Delay Feedback", target.delayFeedback, 0f, 0.85f);
+                    target.delayDamping = EditorGUILayout.Slider("Delay Damping", target.delayDamping, 0f, 1f);
+                }
                 target.reverbMix = EditorGUILayout.Slider("Reverb Mix", target.reverbMix, 0f, 1f);
                 if (target.reverbMix > 0.01f)
                 {
